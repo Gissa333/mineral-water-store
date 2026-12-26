@@ -64,6 +64,10 @@ class TrackingActivity : Activity() {
         orderId = intent?.getStringExtra(EXTRA_ORDER_ID) ?: ""
         client = FirebaseClient(this)
         val root = column(0)
+        root.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
         root.setBackgroundColor(Palette.BG)
         val titleBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -100,6 +104,9 @@ class TrackingActivity : Activity() {
                     lastOrder?.let { pushToMap(it) }
                 }
             }
+            // ارتفاع صريح مضمون: الخريطة الداخلية ظاهرة دائمًا
+            // في أعلى الشاشة ولا تنهار إلى صفر أبدًا.
+            minimumHeight = dp(380)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
