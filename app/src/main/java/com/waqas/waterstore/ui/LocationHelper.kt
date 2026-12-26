@@ -3,12 +3,10 @@ package com.waqas.waterstore.ui
 import android.Manifest
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -16,7 +14,7 @@ import android.os.Looper
 
 // © 2026 وقاص عباس جاويش التوم — جميع الحقوق محفوظة.
 
-/** مساعدات الموقع: إذن، التقاط الموقع الحالي، وفتح الملاحة. */
+/** مساعدات الموقع: إذن والتقاط الموقع الحالي داخل التطبيق فقط. */
 object LocationHelper {
 
     fun hasPermission(context: Context): Boolean =
@@ -105,7 +103,7 @@ object LocationHelper {
                     if (fallback != null) {
                         onResult(fallback.latitude, fallback.longitude)
                     } else {
-                        onError("تعذر التقاط الموقع الآن، جرّب في مكان مفتوح أو الصق رابط موقعك من الخرائط.")
+                        onError("تعذر التقاط الموقع الآن، جرّب في مكان مفتوح أو أدخل إحداثيات موقعك يدويًا.")
                     }
                 }
             }, 15_000L)
@@ -116,31 +114,4 @@ object LocationHelper {
         }
     }
 
-    /** يفتح ملاحة خرائط الهاتف إلى إحداثيات. */
-    fun openNavigation(context: Context, lat: Double, lng: Double, label: String) {
-        val uri = Uri.parse(
-            "google.navigation:q=$lat,$lng"
-        )
-        val intent = Intent(Intent.ACTION_VIEW, uri)
-        try {
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            openMaps(context, lat, lng, label)
-        }
-    }
-
-    /** يفتح الإحداثيات في تطبيق خرائط الهاتف. */
-    fun openMaps(context: Context, lat: Double, lng: Double, label: String) {
-        val uri = Uri.parse(
-            "geo:$lat,$lng?q=$lat,$lng(${Uri.encode(label)})"
-        )
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-        } catch (e: Exception) {
-            val web = Uri.parse(
-                "https://www.openstreetmap.org/?mlat=$lat&mlon=$lng#map=17/$lat/$lng"
-            )
-            context.startActivity(Intent(Intent.ACTION_VIEW, web))
-        }
-    }
 }

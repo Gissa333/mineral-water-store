@@ -1074,7 +1074,7 @@ class MainActivity : Activity() {
                 order.status != WaterOrder.STATUS_DELIVERED &&
                 order.status != WaterOrder.STATUS_CANCELLED
             ) {
-                card.addFull(primaryButton("🗺️ تتبع موظف التوصيل مباشرة") {
+                card.addFull(primaryButton("🗺️ تتبع المندوب LIVE داخل التطبيق") {
                     startActivity(
                         Intent(this, TrackingActivity::class.java)
                             .putExtra(TrackingActivity.EXTRA_ORDER_ID, order.id)

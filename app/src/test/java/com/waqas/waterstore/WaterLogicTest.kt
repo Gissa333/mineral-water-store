@@ -158,12 +158,12 @@ class WaterLogicTest {
         assertNotNull(plain)
         assertEquals(24.7136, plain!!.first, 0.0001)
         val link = WaterLogic.parseCoordinates(
-            "https://maps.google.com/?q=21.4858,39.1925"
+            "https://example.com/location?q=21.4858,39.1925"
         )
         assertNotNull(link)
         assertEquals(39.1925, link!!.second, 0.0001)
         val at = WaterLogic.parseCoordinates(
-            "https://www.google.com/maps/@24.7136,46.6753,17z"
+            "https://example.com/location/@24.7136,46.6753,17z"
         )
         assertNotNull(at)
         assertNull(WaterLogic.parseCoordinates("حي النرجس"))
