@@ -86,9 +86,9 @@ class WaterLogicTest {
     @Test
     fun columnsAdaptToScreenWidth() {
         assertEquals(2, WaterLogic.columnsForWidth(300))
-        assertEquals(2, WaterLogic.columnsForWidth(360))
-        assertEquals(2, WaterLogic.columnsForWidth(411))
-        assertEquals(3, WaterLogic.columnsForWidth(600))
+        assertEquals(3, WaterLogic.columnsForWidth(360))
+        assertEquals(3, WaterLogic.columnsForWidth(411))
+        assertEquals(4, WaterLogic.columnsForWidth(600))
         assertEquals(4, WaterLogic.columnsForWidth(700))
         assertEquals(4, WaterLogic.columnsForWidth(1000))
         assertEquals(5, WaterLogic.columnsForWidth(1280))
@@ -96,25 +96,50 @@ class WaterLogicTest {
 
     @Test
     fun productGridMetricsAreCompactAndFixed() {
-        // هاتف نموذجي 360dp: عمودان وبطاقة مضغوطة بصورة محدودة
+        // هاتف نموذجي 360dp: ثلاثة أعمدة وبطاقة صغيرة مضغوطة
         val phone = WaterLogic.productGridMetrics(360)
-        assertEquals(2, phone.columns)
-        assertEquals(159, phone.cardWidthDp)
-        assertEquals(87, phone.imageHeightDp)
-        assertEquals(261, phone.cardHeightDp)
-        // الصورة لا تتجاوز ثلث البطاقة أبدًا على أي عرض
+        assertEquals(3, phone.columns)
+        assertEquals(104, phone.cardWidthDp)
+        assertEquals(62, phone.imageHeightDp)
+        assertEquals(184, phone.cardHeightDp)
+        // الصورة صغيرة محدودة على أي عرض
         listOf(300, 360, 411, 600, 700, 1000, 1280).forEach { width ->
             val metrics = WaterLogic.productGridMetrics(width)
             assertTrue(
                 "image too tall at $width",
-                metrics.imageHeightDp * 3 <= metrics.cardHeightDp + 3
+                metrics.imageHeightDp * 2 <= metrics.cardHeightDp
             )
-            assertTrue(metrics.imageHeightDp <= 88)
+            assertTrue(metrics.imageHeightDp <= 72)
             assertEquals(
                 metrics.imageHeightDp + WaterLogic.CARD_BODY_HEIGHT_DP,
                 metrics.cardHeightDp
             )
         }
+    }
+
+    @Test
+    fun productRowsFillAcrossSections() {
+        // صنفان من قسمين مختلفين يجلسان في صف واحد متجاورين،
+        // فلا يقف كل صنف وحيدًا تحت عنوان قسمه ونصف الشاشة فارغ
+        val items = listOf(
+            WaterProduct(id = "carton", name = "مياه", size = "كرتون 600 مل × 50",
+                price = 70.0),
+            WaterProduct(id = "single", name = "مونتانا", size = "حبة",
+                price = 0.5)
+        )
+        val sections = WaterLogic.organizedProducts(items)
+        assertEquals(2, sections.size)
+        val rows = WaterLogic.productRows(sections, 3)
+        assertEquals(1, rows.size)
+        assertEquals(listOf("carton", "single"), rows[0].map { it.id })
+        // سبعة أصناف في ثلاثة أعمدة: صفان ممتلئان وصف أخير
+        val many = (1..7).map {
+            WaterProduct(id = "p$it", name = "مياه $it", size = "حبة", price = 1.0)
+        }
+        val manyRows = WaterLogic.productRows(
+            WaterLogic.organizedProducts(many), 3
+        )
+        assertEquals(listOf(3, 3, 1), manyRows.map { it.size })
     }
 
     @Test
@@ -153,7 +178,7 @@ class WaterLogicTest {
     }
 
     @Test
-    fun parseCoordinatesFromTextAndMapsLinks() {
+    fun parseCoordinatesFromTextAndLinks() {
         val plain = WaterLogic.parseCoordinates("24.7136, 46.6753")
         assertNotNull(plain)
         assertEquals(24.7136, plain!!.first, 0.0001)

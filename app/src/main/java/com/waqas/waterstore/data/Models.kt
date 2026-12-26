@@ -369,20 +369,31 @@ object WaterLogic {
         if (product.available) "متوفر" else "غير متوفر حاليًا"
     )
 
-    /** عدد أعمدة شبكة العرض: عمودان على الهاتف دائمًا كمتجر منظم. */
+    /** عدد أعمدة شبكة العرض: ثلاثة على الهاتف، وعمودان فقط إن ضاق جدًا. */
     fun columnsForWidth(widthDp: Int): Int = when {
-        widthDp < 600 -> 2
-        widthDp < 680 -> 3
-        widthDp < 1200 -> 4
+        widthDp < 320 -> 2
+        widthDp < 600 -> 3
+        widthDp < 900 -> 4
         else -> 5
     }
+
+    /**
+     * صفوف شبكة مستمرة واحدة: الأصناف مرتبة بالأقسام داخليًا
+     * لكن بلا فواصل أقسام تكسر الصفوف، فصنفان من قسمين مختلفين
+     * يجلسان متجاورين في الصف نفسه وتمتلئ الصفوف.
+     */
+    fun productRows(
+        sections: List<Pair<String, List<WaterProduct>>>, columns: Int
+    ): List<List<WaterProduct>> =
+        sections.flatMap { it.second }.chunked(columns.coerceAtLeast(1))
 
     /**
      * أبعاد بطاقة المنتج الثابتة بالـdp: إطار صورة محدود الارتفاع
      * لا يتجاوز ثلث البطاقة مهما كانت أبعاد الصورة المرفوعة،
      * وبقية البطاقة نصوص وسعر وزر بارتفاعات ثابتة لا تُقص.
-     * على هاتف 360dp: عمودان، بطاقة 159dp، صورة 87dp،
-     * وارتفاع البطاقة الكلي 261dp.
+     * على هاتف 360dp: ثلاثة أعمدة، بطاقة 104dp، صورة 62dp،
+     * وارتفاع البطاقة الكلي 184dp، فتظهر ست بطاقات تقريبًا
+     * في الشاشة الواحدة دون نصف فارغ.
      */
     data class ProductGridMetrics(
         val columns: Int,
@@ -392,16 +403,15 @@ object WaterLogic {
     )
 
     // ارتفاع منطقة النص والسعر والزر والحشوات والمسافات داخل البطاقة
-    const val CARD_BODY_HEIGHT_DP = 174
+    const val CARD_BODY_HEIGHT_DP = 122
 
     fun productGridMetrics(screenWidthDp: Int): ProductGridMetrics {
         val columns = columnsForWidth(screenWidthDp)
-        // حشوة المحتوى 16dp من كل جانب ومسافة 10dp بين الأعمدة
-        val cardWidth = ((screenWidthDp - 32 - (columns - 1) * 10) / columns)
-            .coerceAtLeast(120)
-        // الصورة نحو 55% من عرض البطاقة وبحد أقصى 88dp،
-        // فلا تتجاوز ثلث ارتفاع البطاقة أبدًا
-        val imageHeight = (cardWidth * 55 / 100).coerceIn(76, 88)
+        // حشوة المحتوى 16dp من كل جانب ومسافة 8dp بين الأعمدة
+        val cardWidth = ((screenWidthDp - 32 - (columns - 1) * 8) / columns)
+            .coerceAtLeast(88)
+        // صورة صغيرة ثابتة نحو 60% من عرض البطاقة الصغيرة
+        val imageHeight = (cardWidth * 60 / 100).coerceIn(52, 72)
         return ProductGridMetrics(
             columns = columns,
             cardWidthDp = cardWidth,
