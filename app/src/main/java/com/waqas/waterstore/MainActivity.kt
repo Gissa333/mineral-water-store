@@ -438,9 +438,16 @@ class MainActivity : Activity() {
                     if (index > 0) gridRow.addView(space(10).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(10), dp(1))
                     })
-                    val cardView = productCard(product, imageHeightDp)
+                    // ارتفاع صريح محسوب: MATCH_PARENT داخل صف
+                    // WRAP_CONTENT داخل ScrollView قياس هش انهارت به
+                    // البطاقات إلى خط رفيع فارغ في 1.1.3.
+                    val cardView = try {
+                        productCard(product, imageHeightDp)
+                    } catch (e: Exception) {
+                        simpleProductCard(product)
+                    }
                     cardView.layoutParams = LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
+                        0, dp(imageHeightDp + 252), 1f
                     )
                     gridRow.addView(cardView)
                 }
@@ -534,6 +541,34 @@ class MainActivity : Activity() {
                 text("غير متوفر حاليًا", 15f, Palette.RED, bold = true,
                     gravity = Gravity.CENTER), 6
             )
+        }
+        return card
+    }
+
+    /**
+     * بطاقة نصية بسيطة احتياطية: إن فشل رسم البطاقة الكاملة لأي
+     * سبب يظهر الصنف بمعلوماته وزر الإضافة، لا فراغًا صامتًا.
+     */
+    private fun simpleProductCard(product: WaterProduct): View {
+        val card = card().apply {
+            setPadding(dp(10), dp(10), dp(10), dp(12))
+        }
+        WaterLogic.productSummaryLines(product).forEachIndexed { index, line ->
+            card.addFull(
+                text(
+                    line, if (index == 0) 16f else 14f,
+                    if (index == 0) Palette.INK else Palette.MUTED,
+                    bold = index == 0
+                ), if (index == 0) 0 else 4
+            )
+        }
+        if (product.available) {
+            card.addFull(primaryButton("أضف إلى السلة") {
+                val qty = cart[product.id]?.quantity ?: 0
+                cart[product.id] = CartLine(product, qty + 1)
+                toast("أُضيف إلى السلة")
+                render()
+            }, 8)
         }
         return card
     }

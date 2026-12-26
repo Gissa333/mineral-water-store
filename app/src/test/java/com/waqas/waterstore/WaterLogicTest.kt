@@ -91,6 +91,35 @@ class WaterLogicTest {
     }
 
     @Test
+    fun productCardLinesAlwaysCarryInfo() {
+        // صنف بصورة data URI وصنف بلا صورة: كلاهما بمعلومات كاملة
+        val withImage = WaterProduct(
+            id = "img", name = "مياه وقاص", size = "كرتونة 330 مللي لتر",
+            price = 18.0, imageUrl = "data:image/jpeg;base64,/9j/4AAQ"
+        )
+        val noImage = WaterProduct(id = "plain", name = "", size = "", price = 8.0)
+        listOf(withImage, noImage).forEach { product ->
+            val lines = WaterLogic.productSummaryLines(product)
+            assertEquals(4, lines.size)
+            assertTrue(lines.all { it.isNotBlank() })
+        }
+        assertTrue(WaterLogic.productSummaryLines(withImage)[0].contains("مياه وقاص"))
+        assertTrue(WaterLogic.productSummaryLines(withImage)[2].contains("18"))
+        // استنتاج القسم من صيغ بديلة لا يرمي صنف الماء في «أخرى»
+        assertEquals(
+            WaterLogic.CATEGORY_SMALL_CARTONS, WaterLogic.categoryOf(withImage)
+        )
+        assertEquals(
+            WaterLogic.CATEGORY_BOTTLES,
+            WaterLogic.categoryOf(WaterProduct(name = "مياه معدنية", size = "عبوات"))
+        )
+        assertEquals(
+            WaterLogic.CATEGORY_GALLONS,
+            WaterLogic.categoryOf(WaterProduct(name = "قالون", size = "19 ليتر"))
+        )
+    }
+
+    @Test
     fun priceFormatting() {
         assertEquals("18 ر.س", WaterLogic.formatPrice(18.0))
         assertEquals("18.50 ر.س", WaterLogic.formatPrice(18.5))

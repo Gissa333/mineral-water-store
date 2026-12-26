@@ -90,6 +90,18 @@ object ProductImage {
         )
     }
 
+    /** فك ترميز مخفّض الحجم: صورة كبيرة لا تستنزف الذاكرة ولا تحجب البطاقة. */
+    private fun decodeDownsampled(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (max(bounds.outWidth, bounds.outHeight) / sample > MAX_DIMENSION) {
+            sample *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
     fun decode(value: String): Bitmap? {
         if (value.isBlank()) return null
         synchronized(cache) { cache[value]?.let { return it } }
@@ -97,14 +109,16 @@ object ProductImage {
             when {
                 isDataImage(value) -> {
                     val base64 = value.substringAfter(",", "")
-                    val bytes = Base64.decode(base64, Base64.DEFAULT)
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (base64.isBlank()) null
+                    else decodeDownsampled(Base64.decode(base64, Base64.DEFAULT))
                 }
                 value.startsWith("http://") || value.startsWith("https://") ->
-                    URL(value).openStream().use { BitmapFactory.decodeStream(it) }
+                    URL(value).openStream().use { decodeDownsampled(it.readBytes()) }
                 else -> null
             }
         } catch (e: Exception) {
+            null
+        } catch (e: OutOfMemoryError) {
             null
         }
         if (bitmap != null) synchronized(cache) { cache[value] = bitmap }

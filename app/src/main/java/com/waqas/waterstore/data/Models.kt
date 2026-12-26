@@ -198,9 +198,9 @@ object WaterLogic {
      */
     fun volumeMl(product: WaterProduct): Double {
         val text = normalizeDigits("${product.name} ${product.size}").lowercase()
-        val ml = Regex("""(\d+(?:\.\d+)?)\s*(?:مل|ml|مليلتر)""").find(text)
+        val ml = Regex("""(\d+(?:\.\d+)?)\s*(?:مللي\s*لتر|مليلتر|مل|ml)""").find(text)
         if (ml != null) return ml.groupValues[1].toDoubleOrNull() ?: 0.0
-        val liters = Regex("""(\d+(?:\.\d+)?)\s*(?:لتر|liter|litre|l\b)""").find(text)
+        val liters = Regex("""(\d+(?:\.\d+)?)\s*(?:ليتر|لتر|liter|litre|l\b)""").find(text)
         if (liters != null) return (liters.groupValues[1].toDoubleOrNull() ?: 0.0) * 1000.0
         return 0.0
     }
@@ -212,12 +212,19 @@ object WaterLogic {
         val volume = volumeMl(product)
         return when {
             "زجاج" in text || "glass" in text -> CATEGORY_GLASS
-            "جالون" in text || "برّادة" in text || "برادة" in text ||
-                "gallon" in text || volume >= 10_000.0 -> CATEGORY_GALLONS
-            "كرتون" in text || "carton" in text ->
+            "جالون" in text || "قالون" in text || "برّادة" in text ||
+                "برادة" in text || "gallon" in text ||
+                volume >= 10_000.0 -> CATEGORY_GALLONS
+            "كرتون" in text || "كرتونة" in text || "صندوق" in text ||
+                "carton" in text || "box" in text ->
                 if (volume in 1.0..600.0) CATEGORY_SMALL_CARTONS
                 else CATEGORY_LARGE_CARTONS
-            "قارورة" in text || "عبوة" in text || volume > 0.0 -> CATEGORY_BOTTLES
+            "قارورة" in text || "قاروره" in text || "عبوة" in text ||
+                "عبوات" in text || "زجاجة" in text || "bottle" in text ||
+                volume > 0.0 -> CATEGORY_BOTTLES
+            // صنف مياه بلا حجم معروف يظهر في القوارير لا «أخرى»
+            "مياه" in text || "ماء" in text || "water" in text ->
+                CATEGORY_BOTTLES
             else -> CATEGORY_OTHER
         }
     }
@@ -242,6 +249,18 @@ object WaterLogic {
             )
         }
     }
+
+    /**
+     * سطور معلومات الصنف كما تظهر في بطاقته: الاسم والحجم والسعر
+     * والتوفر. تُستخدم في البطاقة الاحتياطية وتُختبر بوحدة، فلا
+     * يظهر صنف بلا معلومات أبدًا.
+     */
+    fun productSummaryLines(product: WaterProduct): List<String> = listOf(
+        "${product.icon} ${product.name.ifBlank { "مياه معدنية" }}",
+        product.size.ifBlank { "عبوة مياه معدنية" },
+        formatPrice(product.price),
+        if (product.available) "متوفر" else "غير متوفر حاليًا"
+    )
 
     /** عدد أعمدة شبكة العرض بحسب عرض الشاشة بالـdp. */
     fun columnsForWidth(widthDp: Int): Int = when {
