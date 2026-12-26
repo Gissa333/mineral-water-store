@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import com.waqas.waterstore.data.WaterLogic
 import com.waqas.waterstore.data.WaterOrder
@@ -42,11 +43,14 @@ class TrackingActivity : Activity() {
     private var orderId: String = ""
     private var mapReady = false
     private var lastOrder: WaterOrder? = null
+    private var fetching = false
+    private var lastFetchAt = 0L
+    private var lastFetchError: String? = null
 
     private val poller = object : Runnable {
         override fun run() {
             fetch()
-            handler.postDelayed(this, 5_000L)
+            handler.postDelayed(this, 3_000L)
         }
     }
 
@@ -75,6 +79,15 @@ class TrackingActivity : Activity() {
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    // لا نعتمد على مؤقّت ثابت: العلامة تُدفع فقط بعد
+                    // انتهاء تحميل صفحة الخريطة فعليًا، وكل تحديث
+                    // لاحق يعيد الدفع إن لم تكن الدالة جاهزة بعد.
+                    mapReady = true
+                    lastOrder?.let { pushToMap(it) }
+                }
+            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
@@ -97,9 +110,8 @@ class TrackingActivity : Activity() {
         webView.loadDataWithBaseURL(
             "https://www.openstreetmap.org/", MAP_HTML, "text/html", "UTF-8", null
         )
-        handler.postDelayed({ mapReady = true; lastOrder?.let { pushToMap(it) } }, 2_500L)
         fetch()
-        handler.postDelayed(poller, 5_000L)
+        handler.postDelayed(poller, 3_000L)
     }
 
     override fun onDestroy() {
@@ -109,17 +121,32 @@ class TrackingActivity : Activity() {
     }
 
     private fun fetch() {
-        if (orderId.isBlank()) return
+        if (orderId.isBlank() || fetching) return
+        fetching = true
         executor.execute {
             try {
-                val order = client.fetchOrder(orderId) ?: return@execute
+                val order = client.fetchOrder(orderId)
                 runOnUiThread {
-                    lastOrder = order
-                    updateInfo(order)
-                    if (mapReady) pushToMap(order)
+                    fetching = false
+                    lastFetchAt = System.currentTimeMillis()
+                    lastFetchError = if (order == null) "لم يصل الطلب من الخادم بعد" else null
+                    if (order != null) {
+                        lastOrder = order
+                        updateInfo(order)
+                        if (mapReady) pushToMap(order)
+                    } else {
+                        lastOrder?.let { updateInfo(it) }
+                            ?: run { infoView.text = "بانتظار وصول بيانات الطلب…\nآخر فحص: ${formatTime(lastFetchAt)}" }
+                    }
                 }
             } catch (e: Exception) {
-                // تحديث تالٍ بعد 5 ثوانٍ
+                runOnUiThread {
+                    fetching = false
+                    lastFetchAt = System.currentTimeMillis()
+                    lastFetchError = "تعذر تحديث الموقع الآن، يعاد الفحص تلقائيًا"
+                    lastOrder?.let { updateInfo(it) }
+                        ?: run { infoView.text = "تعذر الاتصال بالخادم، يعاد الفحص تلقائيًا كل 3 ثوانٍ…" }
+                }
             }
         }
     }
@@ -145,18 +172,30 @@ class TrackingActivity : Activity() {
                 lines.add("المسافة إلى العميل: ${WaterLogic.formatDistance(km)}")
             }
         } else {
-            lines.add("لم يبدأ موظف التوصيل مشاركة موقعه بعد؛ يظهر هنا فور خروجه للتوصيل.")
+            lines.add("بانتظار بدء مشاركة موقع موظف التوصيل؛ سيظهر هنا تلقائيًا فور وصول أول إحداثيات.")
         }
         if (order.hasCustomerLocation) {
             lines.add("موقع العميل: ${order.customerLat}, ${order.customerLng}")
         }
+        if (lastFetchAt > 0L) {
+            lines.add("آخر فحص من الخادم: ${formatTime(lastFetchAt)} (يتجدد كل 3 ثوانٍ)")
+        }
+        lastFetchError?.let { lines.add(it) }
         infoView.text = lines.joinToString("\n")
     }
 
     private fun pushToMap(order: WaterOrder) {
-        val js = "updateMarkers(${order.customerLat},${order.customerLng}," +
-            "${order.deliveryLat},${order.deliveryLng});"
-        try { webView.evaluateJavascript(js, null) } catch (e: Exception) {}
+        val js = "if(window.updateMarkers){updateMarkers(${order.customerLat},${order.customerLng}," +
+            "${order.deliveryLat},${order.deliveryLng});'ok'}else{'wait'}"
+        try {
+            webView.evaluateJavascript(js) { result ->
+                if (result == null || !result.contains("ok")) {
+                    // مكتبة Leaflet لم تجهز بعد؛ أعد الدفع قريبًا
+                    // بدل فقدان هذا التحديث بصمت.
+                    handler.postDelayed({ lastOrder?.let { pushToMap(it) } }, 1_000L)
+                }
+            }
+        } catch (e: Exception) {}
     }
 
     private fun formatTime(millis: Long): String =
@@ -173,7 +212,7 @@ class TrackingActivity : Activity() {
 var map=L.map('map').setView([24.7136,46.6753],12);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
  {maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-var cust=null,drv=null,line=null;
+var cust=null,drv=null,line=null,fitted=false;
 function updateMarkers(clat,clng,dlat,dlng){
  var pts=[];
  if(clat!==0||clng!==0){ if(!cust){cust=L.marker([clat,clng]).addTo(map).bindPopup('موقع العميل');}
@@ -183,8 +222,10 @@ function updateMarkers(clat,clng,dlat,dlng){
    else drv.setLatLng([dlat,dlng]); pts.push([dlat,dlng]); }
  if(pts.length===2){ if(line)map.removeLayer(line);
    line=L.polyline(pts,{color:'#0277BD',weight:4,dashArray:'8,8'}).addTo(map);
-   map.fitBounds(pts,{padding:[40,40]}); }
- else if(pts.length===1){ map.setView(pts[0],15); }
+   if(!fitted){map.fitBounds(pts,{padding:[40,40]});fitted=true;}
+   else if(drv){map.panTo(drv.getLatLng());} }
+ else if(pts.length===1){ if(!fitted){map.setView(pts[0],15);fitted=true;}
+   else if(drv){map.panTo(drv.getLatLng());} }
 }
 </script></body></html>"""
     }

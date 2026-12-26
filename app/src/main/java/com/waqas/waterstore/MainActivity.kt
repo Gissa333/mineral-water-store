@@ -82,7 +82,7 @@ class MainActivity : Activity() {
     private val poller = object : Runnable {
         override fun run() {
             refresh(silent = true)
-            handler.postDelayed(this, 10_000L)
+            handler.postDelayed(this, 5_000L)
         }
     }
 
@@ -110,7 +110,7 @@ class MainActivity : Activity() {
             showSplash = false
             render()
         }, 1_800L)
-        handler.postDelayed(poller, 10_000L)
+        handler.postDelayed(poller, 5_000L)
     }
 
     override fun onRequestPermissionsResult(
@@ -577,20 +577,38 @@ class MainActivity : Activity() {
                     ), 6
                 )
             }
-            if (order.hasDeliveryLocation && order.hasCustomerLocation) {
-                val km = WaterLogic.distanceKm(
-                    order.deliveryLat, order.deliveryLng,
-                    order.customerLat, order.customerLng
-                )
-                card.addFull(
-                    text(
-                        "المسافة إليك: ${WaterLogic.formatDistance(km)}" +
-                            if (order.deliveryLocationAt > 0L)
-                                " • آخر تحديث ${formatDate(order.deliveryLocationAt)}"
-                            else "",
-                        14f, Palette.BLUE
-                    ), 4
-                )
+            if (order.deliveryUid.isNotBlank() &&
+                order.status != WaterOrder.STATUS_DELIVERED &&
+                order.status != WaterOrder.STATUS_CANCELLED
+            ) {
+                if (order.hasDeliveryLocation) {
+                    val distanceText = if (order.hasCustomerLocation) {
+                        val km = WaterLogic.distanceKm(
+                            order.deliveryLat, order.deliveryLng,
+                            order.customerLat, order.customerLng
+                        )
+                        " • المسافة إليك: ${WaterLogic.formatDistance(km)}"
+                    } else ""
+                    card.addFull(
+                        text(
+                            "📍 موقع موظف التوصيل الآن: " +
+                                "${order.deliveryLat}, ${order.deliveryLng}" +
+                                distanceText +
+                                if (order.deliveryLocationAt > 0L)
+                                    " • آخر تحديث ${formatDate(order.deliveryLocationAt)}"
+                                else "",
+                            14f, Palette.BLUE
+                        ), 4
+                    )
+                } else {
+                    card.addFull(
+                        text(
+                            "📍 بانتظار بدء مشاركة موقع موظف التوصيل؛ " +
+                                "سيظهر هنا تلقائيًا فور وصول أول إحداثيات.",
+                            14f, Palette.BLUE
+                        ), 4
+                    )
+                }
             }
             if (order.confirmationCode.isNotBlank() &&
                 order.status != WaterOrder.STATUS_DELIVERED &&
