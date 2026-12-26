@@ -373,7 +373,7 @@ object WaterLogic {
     fun columnsForWidth(widthDp: Int): Int = when {
         widthDp < 320 -> 2
         widthDp < 600 -> 3
-        widthDp < 900 -> 4
+        widthDp < 1200 -> 4
         else -> 5
     }
 
