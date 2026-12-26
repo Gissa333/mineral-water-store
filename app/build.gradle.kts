@@ -28,8 +28,8 @@ android {
         applicationId = "com.waqas.waterstore"
         minSdk = 24
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.1.6"
+        versionCode = 10
+        versionName = "1.1.7"
     }
     buildTypes {
         release {

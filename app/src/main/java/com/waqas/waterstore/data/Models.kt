@@ -456,3 +456,246 @@ object WaterLogic {
         )
     )
 }
+
+// ---------- التقارير والحسابات وكشف العجز ----------
+
+/** توريد مبلغ من موظف توصيل إلى الإدارة. */
+data class WaterRemittance(
+    val id: String = "",
+    val driverUid: String = "",
+    val driverName: String = "",
+    val amount: Double = 0.0,
+    val note: String = "",
+    val createdAt: Long = 0L,
+    val createdBy: String = ""
+)
+
+data class ItemSales(val name: String, val quantity: Int, val value: Double)
+
+data class DriverAccount(
+    val uid: String, val name: String, val delivered: Int,
+    val collected: Double, val remitted: Double
+) { val balance: Double get() = collected - remitted }
+
+data class PeriodReport(
+    val orders: List<WaterOrder>, val deliveredOrders: List<WaterOrder>,
+    val sales: Double, val deliveredSales: Double, val collected: Double,
+    val pendingCount: Int, val pendingAmount: Double,
+    val cancelledCount: Int, val topItems: List<ItemSales>,
+    val driverAccounts: List<DriverAccount>,
+    val shortageOrders: List<WaterOrder>, val shortageAmount: Double,
+    val remitted: Double
+) {
+    val unremitted: Double get() = collected - remitted
+    val totalDeficit: Double get() = shortageAmount +
+        driverAccounts.sumOf { if (it.balance > 0) it.balance else 0.0 }
+}
+
+/** حسابات فترة يومية/شهرية نقية قابلة للاختبار (توقيت الرياض). */
+object ReportLogic {
+    private val tz: java.util.TimeZone =
+        java.util.TimeZone.getTimeZone("Asia/Riyadh")
+    private val months = listOf("يناير","فبراير","مارس","أبريل","مايو","يونيو",
+        "يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر")
+
+    fun range(monthly: Boolean, anchor: Long): Pair<Long, Long> {
+        val c = java.util.Calendar.getInstance(tz)
+        c.timeInMillis = anchor
+        c.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        c.set(java.util.Calendar.MINUTE, 0)
+        c.set(java.util.Calendar.SECOND, 0)
+        c.set(java.util.Calendar.MILLISECOND, 0)
+        if (monthly) c.set(java.util.Calendar.DAY_OF_MONTH, 1)
+        val start = c.timeInMillis
+        if (monthly) c.add(java.util.Calendar.MONTH, 1)
+        else c.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        return start to c.timeInMillis
+    }
+
+    fun shift(monthly: Boolean, anchor: Long, delta: Int): Long {
+        val c = java.util.Calendar.getInstance(tz)
+        c.timeInMillis = anchor
+        if (monthly) c.add(java.util.Calendar.MONTH, delta)
+        else c.add(java.util.Calendar.DAY_OF_MONTH, delta)
+        return c.timeInMillis
+    }
+
+    fun label(monthly: Boolean, anchor: Long): String {
+        val c = java.util.Calendar.getInstance(tz)
+        c.timeInMillis = anchor
+        return if (monthly)
+            months[c.get(java.util.Calendar.MONTH)] + " " +
+                c.get(java.util.Calendar.YEAR)
+        else c.get(java.util.Calendar.DAY_OF_MONTH).toString() + " " +
+            months[c.get(java.util.Calendar.MONTH)] + " " +
+            c.get(java.util.Calendar.YEAR)
+    }
+
+    /** وقت التسليم الفعلي من سجل الأحداث، وإلا آخر تحديث. */
+    fun deliveredAt(order: WaterOrder): Long {
+        if (order.status != WaterOrder.STATUS_DELIVERED) return 0L
+        var found = 0L
+        order.eventsText.lines().forEach { line ->
+            val time = line.substringBefore("|").toLongOrNull() ?: 0L
+            val text = line.substringAfter("|", "")
+            if (time > 0L && (text.startsWith("سُلّم") ||
+                    text.contains("تم التسليم"))) found = time
+        }
+        return if (found > 0L) found else order.updatedAt
+    }
+
+    fun compute(
+        allOrders: List<WaterOrder>, remittances: List<WaterRemittance>,
+        monthly: Boolean, anchor: Long
+    ): PeriodReport {
+        val (start, end) = range(monthly, anchor)
+        fun inRange(t: Long) = t in start until end
+        val period = allOrders.filter { inRange(it.createdAt) }
+        val active = period.filter {
+            it.status != WaterOrder.STATUS_CANCELLED }
+        val delivered = allOrders.filter { inRange(deliveredAt(it)) }
+        val pending = active.filter {
+            it.status != WaterOrder.STATUS_DELIVERED }
+        val periodRemittances = remittances.filter { inRange(it.createdAt) }
+
+        // أفضل الأصناف من نص أصناف الطلبات غير الملغية
+        val itemMap = linkedMapOf<String, ItemSales>()
+        val lineRegex = Regex("""^(.+?) × (\d+) = ([\d.]+)""")
+        active.forEach { order ->
+            order.itemsText.lines().forEach { line ->
+                val m = lineRegex.find(line.trim()) ?: return@forEach
+                val name = m.groupValues[1].trim()
+                val qty = m.groupValues[2].toIntOrNull() ?: 0
+                val value = m.groupValues[3].toDoubleOrNull() ?: 0.0
+                val old = itemMap[name]
+                itemMap[name] = ItemSales(name,
+                    (old?.quantity ?: 0) + qty, (old?.value ?: 0.0) + value)
+            }
+        }
+
+        // حسابات المناديب: تحصيل الفترة ناقص توريد الفترة
+        val uids = (delivered.map { it.deliveryUid } +
+            periodRemittances.map { it.driverUid })
+            .filter { it.isNotBlank() }.distinct()
+        val accounts = uids.map { uid ->
+            val mine = delivered.filter { it.deliveryUid == uid }
+            DriverAccount(
+                uid = uid,
+                name = mine.firstOrNull()?.deliveryName?.ifBlank { null }
+                    ?: periodRemittances.firstOrNull {
+                        it.driverUid == uid }?.driverName ?: "موظف توصيل",
+                delivered = mine.size,
+                collected = mine.sumOf { it.collectedAmount },
+                remitted = periodRemittances
+                    .filter { it.driverUid == uid }.sumOf { it.amount }
+            )
+        }.sortedByDescending { it.balance }
+
+        val shortage = delivered.filter {
+            it.collectedAmount < it.total - 0.001 }
+        return PeriodReport(
+            orders = period, deliveredOrders = delivered,
+            sales = active.sumOf { it.total },
+            deliveredSales = delivered.sumOf { it.total },
+            collected = delivered.sumOf { it.collectedAmount },
+            pendingCount = pending.size,
+            pendingAmount = pending.sumOf { it.total },
+            cancelledCount = period.count {
+                it.status == WaterOrder.STATUS_CANCELLED },
+            topItems = itemMap.values.sortedWith(
+                compareByDescending<ItemSales> { it.quantity }
+                    .thenByDescending { it.value }).take(10),
+            driverAccounts = accounts,
+            shortageOrders = shortage,
+            shortageAmount = shortage.sumOf {
+                it.total - it.collectedAmount },
+            remitted = periodRemittances.sumOf { it.amount }
+        )
+    }
+
+    /** رصيد مندوب التراكمي الكلي: كل ما حصّله ناقص كل ما ورّده. */
+    fun driverBalance(
+        orders: List<WaterOrder>, remittances: List<WaterRemittance>,
+        driverUid: String
+    ): Double = orders.filter {
+            it.deliveryUid == driverUid &&
+                it.status == WaterOrder.STATUS_DELIVERED
+        }.sumOf { it.collectedAmount } -
+        remittances.filter { it.driverUid == driverUid }
+            .sumOf { it.amount }
+
+    fun textReport(report: PeriodReport, periodLabel: String): String {
+        val b = StringBuilder()
+        b.append("تقرير مياه وقاص – ").append(periodLabel).append("\n")
+        b.append("الطلبات: ").append(report.orders.size)
+            .append(" | المسلّمة: ").append(report.deliveredOrders.size)
+            .append(" | الملغية: ").append(report.cancelledCount).append("\n")
+        b.append("إجمالي المبيعات: ")
+            .append(WaterLogic.formatPrice(report.sales)).append("\n")
+        b.append("المحصّل عند التسليم: ")
+            .append(WaterLogic.formatPrice(report.collected)).append("\n")
+        b.append("المعلّق غير المسلّم: ").append(report.pendingCount)
+            .append(" طلبًا – ")
+            .append(WaterLogic.formatPrice(report.pendingAmount)).append("\n")
+        b.append("المورّد من المناديب: ")
+            .append(WaterLogic.formatPrice(report.remitted))
+            .append(" | غير المورّد: ")
+            .append(WaterLogic.formatPrice(report.unremitted)).append("\n")
+        b.append("عجز التحصيل: ")
+            .append(WaterLogic.formatPrice(report.shortageAmount))
+            .append(" | إجمالي العجز: ")
+            .append(WaterLogic.formatPrice(report.totalDeficit)).append("\n")
+        if (report.topItems.isNotEmpty()) {
+            b.append("أفضل الأصناف:\n")
+            report.topItems.forEach {
+                b.append("- ").append(it.name).append(" × ")
+                    .append(it.quantity).append(" = ")
+                    .append(WaterLogic.formatPrice(it.value)).append("\n")
+            }
+        }
+        if (report.driverAccounts.isNotEmpty()) {
+            b.append("حسابات المناديب:\n")
+            report.driverAccounts.forEach {
+                b.append("- ").append(it.name).append(": سلّم ")
+                    .append(it.delivered).append("، حصّل ")
+                    .append(WaterLogic.formatPrice(it.collected))
+                    .append("، ورّد ")
+                    .append(WaterLogic.formatPrice(it.remitted))
+                    .append("، الرصيد/العجز ")
+                    .append(WaterLogic.formatPrice(it.balance)).append("\n")
+            }
+        }
+        return b.toString()
+    }
+
+    fun csvReport(report: PeriodReport, periodLabel: String): String {
+        fun esc(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
+        val b = StringBuilder()
+        b.append("تقرير مياه وقاص,").append(esc(periodLabel)).append("\n")
+        b.append("البند,القيمة\n")
+        b.append("عدد الطلبات,").append(report.orders.size).append("\n")
+        b.append("الطلبات المسلّمة,")
+            .append(report.deliveredOrders.size).append("\n")
+        b.append("الطلبات الملغية,").append(report.cancelledCount).append("\n")
+        b.append("إجمالي المبيعات,").append(report.sales).append("\n")
+        b.append("المحصّل عند التسليم,").append(report.collected).append("\n")
+        b.append("المبالغ المعلقة,").append(report.pendingAmount).append("\n")
+        b.append("المورّد من المناديب,").append(report.remitted).append("\n")
+        b.append("غير المورّد,").append(report.unremitted).append("\n")
+        b.append("عجز التحصيل,").append(report.shortageAmount).append("\n")
+        b.append("إجمالي العجز,").append(report.totalDeficit).append("\n")
+        b.append("\nالصنف,الكمية,القيمة\n")
+        report.topItems.forEach {
+            b.append(esc(it.name)).append(",").append(it.quantity)
+                .append(",").append(it.value).append("\n")
+        }
+        b.append("\nالمندوب,مسلّمة,محصّل,مورّد,الرصيد/العجز\n")
+        report.driverAccounts.forEach {
+            b.append(esc(it.name)).append(",").append(it.delivered)
+                .append(",").append(it.collected).append(",")
+                .append(it.remitted).append(",").append(it.balance)
+                .append("\n")
+        }
+        return b.toString()
+    }
+}

@@ -12,6 +12,7 @@ rules_version = '2';
 // - water_drivers/{uid}: ملف موظف التوصيل واعتماده وموقعه.
 // - water_order_proofs/{orderId}: صور إثبات الاستلام والتسليم.
 // - water_customers/{uid}: بيانات العميل الأساسية.
+// - water_remittances/{id}: توريدات المناديب للإدارة وكشف العجز.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -190,6 +191,28 @@ service cloud.firestore {
         && request.auth.uid == customerId
         && request.resource.data.keys().hasOnly(
           ['name', 'phone', 'email', 'createdAt', 'updatedAt']);
+      allow delete: if isWaterAdmin();
+    }
+
+
+    // توريدات المناديب: التحكم يسجل ويقرأ الكل، والمندوب يقرأ
+    // توريداته وحده ليعرف رصيده وعجزه.
+    match /water_remittances/{remittanceId} {
+      allow get, list: if signedIn()
+        && (isWaterAdmin()
+          || resource.data.driverUid == request.auth.uid);
+      allow create: if isWaterAdmin()
+        && request.resource.data.keys().hasOnly(
+          ['driverUid', 'driverName', 'amount', 'note',
+           'createdAt', 'createdBy'])
+        && request.resource.data.keys().hasAll(
+          ['driverUid', 'amount', 'createdAt'])
+        && request.resource.data.driverUid is string
+        && request.resource.data.driverUid.size() > 0
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if false;
       allow delete: if isWaterAdmin();
     }
 

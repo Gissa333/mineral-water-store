@@ -3,6 +3,7 @@ package com.waqas.waterstore.net
 import android.content.Context
 import android.content.SharedPreferences
 import com.waqas.waterstore.data.WaterOrder
+import com.waqas.waterstore.data.WaterRemittance
 import com.waqas.waterstore.data.WaterProduct
 import org.json.JSONArray
 import org.json.JSONObject
@@ -353,6 +354,53 @@ class FirebaseClient(context: Context) {
             )
         }
     }
+
+
+    // ---------- توريدات المناديب ----------
+
+    /** كل التوريدات لحساب التحكم، الأحدث أولًا. */
+    fun fetchRemittances(): List<WaterRemittance> {
+        ensureFreshToken()
+        return listCollection("water_remittances")
+            .map { (id, f) -> remittanceFromFields(id, f) }
+            .sortedByDescending { it.createdAt }
+    }
+
+    /** توريدات موظف التوصيل الحالي وحده، الأحدث أولًا. */
+    fun fetchMyRemittances(): List<WaterRemittance> {
+        ensureFreshToken()
+        return queryByField("water_remittances", "driverUid", uid)
+            .map { (id, f) -> remittanceFromFields(id, f) }
+            .sortedByDescending { it.createdAt }
+    }
+
+    /** تسجيل توريد مبلغ من مندوب إلى الإدارة (التحكم وحده). */
+    fun createRemittance(
+        driverUid: String, driverName: String,
+        amount: Double, note: String
+    ): String {
+        ensureFreshToken()
+        val now = System.currentTimeMillis()
+        return createDocument(
+            "water_remittances", null,
+            mapOf(
+                "driverUid" to driverUid, "driverName" to driverName,
+                "amount" to amount, "note" to note,
+                "createdAt" to now, "createdBy" to uid
+            )
+        )
+    }
+
+    private fun remittanceFromFields(id: String, f: JSONObject) =
+        WaterRemittance(
+            id = id,
+            driverUid = f.optString("driverUid"),
+            driverName = f.optString("driverName"),
+            amount = f.optDouble("amount", 0.0),
+            note = f.optString("note"),
+            createdAt = f.optLong("createdAt", 0L),
+            createdBy = f.optString("createdBy")
+        )
 
     private fun driverFromFields(
         id: String, f: JSONObject

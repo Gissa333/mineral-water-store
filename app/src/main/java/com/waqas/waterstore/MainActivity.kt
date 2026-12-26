@@ -25,6 +25,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Switch
 import com.waqas.waterstore.data.CartLine
+import com.waqas.waterstore.data.ReportLogic
 import com.waqas.waterstore.data.WaterLogic
 import com.waqas.waterstore.data.WaterOrder
 import com.waqas.waterstore.data.WaterProduct
@@ -78,6 +79,8 @@ class MainActivity : Activity() {
     private var productSearch = ""
     private var productSearchFocused = false
     private var selectedCategory = ""
+    private var reportMonthly = false
+    private var reportAnchor = System.currentTimeMillis()
 
     // حالة خانات النماذج محفوظة خارج شجرة العرض حتى لا يمسحها
     // أي تحديث دوري يعيد رسم الشاشة أثناء الكتابة.
@@ -394,6 +397,7 @@ class MainActivity : Activity() {
             TAB_PRODUCTS to "الأصناف",
             TAB_CART to "السلة ($cartCount)",
             TAB_ORDERS to "طلباتي",
+            TAB_REPORTS to "تقاريري",
             TAB_ACCOUNT to "حسابي"
         ).forEach { (id, label) ->
             val button = (if (tab == id) primaryButton(label) { tab = id; render() }
@@ -413,6 +417,7 @@ class MainActivity : Activity() {
             TAB_PRODUCTS -> renderProducts(content)
             TAB_CART -> renderCart(content)
             TAB_ORDERS -> renderOrders(content)
+            TAB_REPORTS -> renderReports(content)
             else -> renderAccount(content)
         }
         root.addView(
@@ -1113,6 +1118,84 @@ class MainActivity : Activity() {
         }
     }
 
+
+    // ---------- تقاريري وحساباتي ----------
+
+    private fun renderReports(content: LinearLayout) {
+        content.addFull(text("تقاريري وحساباتي", 20f, Palette.DEEP, bold = true))
+        if (!client.isSignedIn) {
+            content.addFull(text(
+                "سجّل دخولك لترى مشترياتك وحساباتك اليومية والشهرية.",
+                16f, Palette.MUTED, gravity = Gravity.CENTER), 12)
+            content.addFull(primaryButton("تسجيل الدخول") {
+                tab = TAB_ACCOUNT; render()
+            }, 12)
+            return
+        }
+        val report = ReportLogic.compute(
+            orders, emptyList(), reportMonthly, reportAnchor)
+        val periodLabel = ReportLogic.label(reportMonthly, reportAnchor)
+        val toggle = row()
+        toggle.addWeighted(
+            if (!reportMonthly) primaryButton("يومي") {
+                reportMonthly = false; render()
+            } else softButton("يومي") { reportMonthly = false; render() })
+        toggle.addWeighted(
+            if (reportMonthly) primaryButton("شهري") {
+                reportMonthly = true; render()
+            } else softButton("شهري") { reportMonthly = true; render() })
+        content.addFull(toggle, 10)
+        val nav = row()
+        nav.addWeighted(softButton("◀ السابق") {
+            reportAnchor = ReportLogic.shift(reportMonthly, reportAnchor, -1)
+            render()
+        })
+        nav.addWeighted(text(periodLabel, 16f, Palette.INK, bold = true,
+            gravity = Gravity.CENTER))
+        nav.addWeighted(softButton("التالي ▶") {
+            reportAnchor = ReportLogic.shift(reportMonthly, reportAnchor, 1)
+            render()
+        })
+        content.addFull(nav, 8)
+        content.addFull(softButton("اليوم / الشهر الحالي") {
+            reportAnchor = System.currentTimeMillis(); render()
+        }, 6)
+        val summary = card()
+        summary.addFull(text("مشترياتي في $periodLabel", 17f,
+            Palette.DEEP, bold = true))
+        summary.addFull(text(
+            "طلباتي: ${report.orders.size} • استلمت: " +
+                "${report.deliveredOrders.size} • ملغية: " +
+                "${report.cancelledCount}", 15f, Palette.INK), 6)
+        summary.addFull(text(
+            "إجمالي مشترياتي: " + WaterLogic.formatPrice(report.sales),
+            15f, Palette.INK), 4)
+        summary.addFull(text(
+            "ما دفعته عند التسليم: " +
+                WaterLogic.formatPrice(report.collected),
+            15f, Palette.GREEN, bold = true), 4)
+        summary.addFull(text(
+            "معلّق على طلبات لم تُسلّم بعد: ${report.pendingCount} " +
+                "طلبًا – " + WaterLogic.formatPrice(report.pendingAmount),
+            15f, Palette.ORANGE, bold = true), 4)
+        content.addView(summary)
+        if (report.topItems.isNotEmpty()) {
+            val itemsCard = card()
+            itemsCard.addFull(text("أكثر ما اشتريته", 17f,
+                Palette.DEEP, bold = true))
+            report.topItems.forEach { item ->
+                itemsCard.addFull(text(
+                    "• ${item.name} × ${item.quantity} = " +
+                        WaterLogic.formatPrice(item.value),
+                    15f, Palette.INK), 4)
+            }
+            content.addView(itemsCard)
+        }
+        content.addFull(primaryButton("عرض طلباتي") {
+            tab = TAB_ORDERS; render()
+        }, 8)
+    }
+
     private fun renderAccount(content: LinearLayout) {
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.ic_launcher)
@@ -1280,5 +1363,6 @@ class MainActivity : Activity() {
         private const val TAB_CART = 1
         private const val TAB_ORDERS = 2
         private const val TAB_ACCOUNT = 3
+        private const val TAB_REPORTS = 4
     }
 }

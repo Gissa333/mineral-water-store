@@ -1,7 +1,9 @@
 package com.waqas.waterstore
 
 import com.waqas.waterstore.data.CartLine
+import com.waqas.waterstore.data.ReportLogic
 import com.waqas.waterstore.data.WaterLogic
+import com.waqas.waterstore.data.WaterRemittance
 import com.waqas.waterstore.data.WaterOrder
 import com.waqas.waterstore.data.WaterProduct
 import org.junit.Assert.assertEquals
@@ -256,5 +258,55 @@ class WaterLogicTest {
             WaterLogic.detectOrderUpdates(signatures, listOf(cancelled))[0]
                 .title.contains("أُلغي")
         )
+    }
+
+    @Test
+    fun periodReportDeficitAndRemittance() {
+        val anchor = System.currentTimeMillis()
+        val (start, _) = ReportLogic.range(false, anchor)
+        val h = 3_600_000L
+        fun order(id: String, status: String, total: Double,
+                  collected: Double, at: Long, items: String = "") =
+            WaterOrder(id = id, status = status, total = total,
+                collectedAmount = collected, createdAt = at,
+                updatedAt = at + h, deliveryUid = "d1",
+                deliveryName = "مندوب", itemsText = items,
+                eventsText = if (status == WaterOrder.STATUS_DELIVERED)
+                    "${at + h}|سُلّم الطلب وحُصّل" else "")
+        val orders = listOf(
+            order("1", WaterOrder.STATUS_DELIVERED, 100.0, 90.0, start + h,
+                "مياه (كرتون) × 2 = 36 ر.س\nجالون (19 لتر) × 1 = 64 ر.س"),
+            order("2", WaterOrder.STATUS_DELIVERED, 50.0, 50.0, start + 2 * h),
+            order("3", WaterOrder.STATUS_NEW, 30.0, 0.0, start + 3 * h),
+            order("4", WaterOrder.STATUS_CANCELLED, 20.0, 0.0, start + 4 * h)
+        )
+        val remittances = listOf(WaterRemittance(
+            id = "r1", driverUid = "d1", driverName = "مندوب",
+            amount = 100.0, createdAt = start + 5 * h))
+        val r = ReportLogic.compute(orders, remittances, false, anchor)
+        assertEquals(4, r.orders.size)
+        assertEquals(180.0, r.sales, 0.001)
+        assertEquals(2, r.deliveredOrders.size)
+        assertEquals(140.0, r.collected, 0.001)
+        assertEquals(1, r.pendingCount)
+        assertEquals(30.0, r.pendingAmount, 0.001)
+        assertEquals(1, r.cancelledCount)
+        assertEquals(2, r.topItems[0].quantity)
+        assertEquals(36.0, r.topItems[0].value, 0.001)
+        assertEquals(40.0, r.driverAccounts[0].balance, 0.001)
+        assertEquals(10.0, r.shortageAmount, 0.001)
+        assertEquals(50.0, r.totalDeficit, 0.001)
+        assertEquals(40.0, r.unremitted, 0.001)
+        val monthly = ReportLogic.compute(orders, remittances, true, anchor)
+        assertEquals(180.0, monthly.sales, 0.001)
+        assertEquals(40.0,
+            ReportLogic.driverBalance(orders, remittances, "d1"), 0.001)
+        val settled = remittances + WaterRemittance(
+            id = "r2", driverUid = "d1", amount = 40.0,
+            createdAt = start + 6 * h)
+        assertEquals(0.0,
+            ReportLogic.driverBalance(orders, settled, "d1"), 0.001)
+        assertTrue(ReportLogic.csvReport(r, "اليوم").contains("إجمالي العجز,50.0"))
+        assertTrue(ReportLogic.textReport(r, "اليوم").contains("مندوب"))
     }
 }
