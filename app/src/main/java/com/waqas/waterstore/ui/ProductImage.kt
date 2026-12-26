@@ -111,19 +111,39 @@ object ProductImage {
         return bitmap
     }
 
-    /** يعرض الصورة دون حجب الواجهة؛ عند الفشل تبقى الصورة الافتراضية. */
+    /**
+     * يعرض الصورة دون حجب الواجهة، ويضبط مقاسها على حجم العرض:
+     * صورة كبيرة تُصغّر بقص مركزي يملأ البطاقة دون تشويه، وصورة
+     * أصغر من البطاقة تُعرض بحجمها الطبيعي دون تمديد مشوّه.
+     * عند الفشل تبقى الصورة الافتراضية.
+     */
     fun loadInto(value: String, target: ImageView) {
         if (value.isBlank()) return
         synchronized(cache) { cache[value] }?.let {
-            target.setImageBitmap(it)
+            applyAdaptive(target, it)
             return
         }
         target.tag = value
         executor.execute {
             val bitmap = decode(value) ?: return@execute
             target.post {
-                if (target.tag == value) target.setImageBitmap(bitmap)
+                if (target.tag == value) applyAdaptive(target, bitmap)
             }
         }
+    }
+
+    private fun applyAdaptive(target: ImageView, bitmap: Bitmap) {
+        val apply = {
+            val viewW = target.width
+            val viewH = target.height
+            target.scaleType =
+                if (viewW > 0 && viewH > 0 &&
+                    bitmap.width < viewW && bitmap.height < viewH
+                ) ImageView.ScaleType.CENTER_INSIDE
+                else ImageView.ScaleType.CENTER_CROP
+            target.setImageBitmap(bitmap)
+        }
+        if (target.width > 0 && target.height > 0) apply()
+        else target.post { apply() }
     }
 }

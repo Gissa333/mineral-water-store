@@ -2,8 +2,10 @@ package com.waqas.waterstore
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import com.waqas.waterstore.data.CartLine
@@ -25,6 +28,7 @@ import com.waqas.waterstore.net.FirebaseException
 import com.waqas.waterstore.ui.LocationHelper
 import com.waqas.waterstore.ui.Palette
 import com.waqas.waterstore.ui.ProductImage
+import com.waqas.waterstore.ui.ZoomImageView
 import com.waqas.waterstore.ui.addFull
 import com.waqas.waterstore.ui.addWeighted
 import com.waqas.waterstore.ui.card
@@ -64,6 +68,9 @@ class MainActivity : Activity() {
     private var loading = true
     private val cart = linkedMapOf<String, CartLine>()
     private var showSplash = true
+    private var productSearch = ""
+    private var productSearchFocused = false
+    private var selectedCategory = ""
 
     // حالة خانات النماذج محفوظة خارج شجرة العرض حتى لا يمسحها
     // أي تحديث دوري يعيد رسم الشاشة أثناء الكتابة.
@@ -103,6 +110,8 @@ class MainActivity : Activity() {
             checkoutLocationText = savedInstanceState.getString("checkoutLocationText") ?: ""
             checkoutLat = savedInstanceState.getDouble("checkoutLat", 0.0)
             checkoutLng = savedInstanceState.getDouble("checkoutLng", 0.0)
+            productSearch = savedInstanceState.getString("productSearch") ?: ""
+            selectedCategory = savedInstanceState.getString("selectedCategory") ?: ""
         }
         client = FirebaseClient(this)
         render()
@@ -158,6 +167,8 @@ class MainActivity : Activity() {
         outState.putString("checkoutLocationText", checkoutLocationText)
         outState.putDouble("checkoutLat", checkoutLat)
         outState.putDouble("checkoutLng", checkoutLng)
+        outState.putString("productSearch", productSearch)
+        outState.putString("selectedCategory", selectedCategory)
     }
 
     /** يربط خانة إدخال بحالة ثابتة: كل حرف يُحفظ فورًا، وأي
@@ -175,7 +186,8 @@ class MainActivity : Activity() {
 
     /** شاشات النماذج لا تُعاد رسمها عند التحديث الصامت حتى لا
      * يضيع التركيز أو تُغلق لوحة المفاتيح أثناء الكتابة. */
-    private fun formVisible(): Boolean = tab == TAB_ACCOUNT || tab == TAB_CART
+    private fun formVisible(): Boolean = tab == TAB_ACCOUNT || tab == TAB_CART ||
+        (tab == TAB_PRODUCTS && productSearchFocused)
 
     // ---------- البيانات ----------
 
@@ -324,63 +336,249 @@ class MainActivity : Activity() {
                     16f, Palette.MUTED, gravity = Gravity.CENTER
                 )
             )
-            else -> products.forEach { product -> content.addView(productCard(product)) }
+            else -> renderOrganizedProducts(content)
         }
     }
 
-    private fun productCard(product: WaterProduct): View {
-        val card = card()
-        // صورة الصنف المرفوعة من الأدمن بعرض البطاقة، وبديلها
-        // تصميم هوية وقاص عند غياب الصورة.
+    /**
+     * عرض منظم تلقائيًا: بحث وتصفية بالأقسام، ثم أقسام مرتبة
+     * (كراتين صغيرة، كبيرة، زجاجي، قوارير، جالونات) في شبكة
+     * تتأقلم أعمدتها وبطاقاتها مع عرض الشاشة واتجاهها.
+     */
+    private fun renderOrganizedProducts(content: LinearLayout) {
+        val searchInput = bindInput(
+            input("ابحث عن صنف أو حجم…"), productSearch
+        ) { productSearch = it }
+        searchInput.setOnFocusChangeListener { _, hasFocus ->
+            productSearchFocused = hasFocus
+        }
+        // البحث يصفّي عند كل حرف دون إعادة رسم تمس الخانة نفسها:
+        // نعيد الرسم فقط بعد توقف قصير وإن لم تعد الخانة مركزة.
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                handler.postDelayed({
+                    if (!productSearchFocused && tab == TAB_PRODUCTS) render()
+                }, 600L)
+            }
+        })
+        content.addFull(searchInput)
+        content.addFull(space(8))
+
+        val sections = WaterLogic.organizedProducts(products)
+        // شريط أقسام للتصفية السريعة
+        val chips = row()
+        val allChip = if (selectedCategory.isEmpty())
+            primaryButton("الكل (${products.size})") { selectedCategory = ""; render() }
+        else softButton("الكل (${products.size})") { selectedCategory = ""; render() }
+        chips.addView(allChip)
+        sections.forEach { (category, items) ->
+            chips.addView(space(8).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(8), dp(1))
+            })
+            val chip = if (selectedCategory == category)
+                primaryButton("$category (${items.size})") { render() }
+            else softButton("$category (${items.size})") {
+                selectedCategory = category; render()
+            }
+            chips.addView(chip)
+        }
+        content.addFull(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chips)
+        })
+        content.addFull(space(6))
+
+        val query = productSearch.trim()
+        val visibleSections = sections
+            .filter { (category, _) ->
+                selectedCategory.isEmpty() || category == selectedCategory
+            }
+            .map { (category, items) ->
+                category to items.filter { product ->
+                    query.isEmpty() || query in product.name || query in product.size ||
+                        query in product.description || query in category
+                }
+            }
+            .filter { it.second.isNotEmpty() }
+
+        if (visibleSections.isEmpty()) {
+            content.addFull(
+                text(
+                    "لا أصناف مطابقة لبحثك. جرّب كلمة أخرى أو قسمًا آخر.",
+                    16f, Palette.MUTED, gravity = Gravity.CENTER
+                )
+            )
+            return
+        }
+
+        val screenWidthDp = resources.configuration.screenWidthDp
+        val columns = WaterLogic.columnsForWidth(screenWidthDp)
+        // عرض البطاقة بعد حشوة المحتوى والمسافات بين الأعمدة
+        val cardWidthDp = ((screenWidthDp - 32 - (columns - 1) * 10) / columns)
+            .coerceAtLeast(120)
+        // صورة بنسبة 4:3 ثابتة تتأقلم مع حجم البطاقة والشاشة
+        val imageHeightDp = (cardWidthDp * 3 / 4).coerceIn(90, 260)
+
+        visibleSections.forEach { (category, items) ->
+            val header = row().apply { setPadding(0, dp(10), 0, dp(6)) }
+            header.addWeighted(text(category, 18f, Palette.DEEP, bold = true))
+            header.addView(text("${items.size} صنف", 13f, Palette.MUTED))
+            content.addFull(header)
+            items.chunked(columns).forEach { chunk ->
+                val gridRow = row().apply {
+                    gravity = Gravity.TOP
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(10) }
+                }
+                chunk.forEachIndexed { index, product ->
+                    if (index > 0) gridRow.addView(space(10).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(10), dp(1))
+                    })
+                    val cardView = productCard(product, imageHeightDp)
+                    cardView.layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
+                    )
+                    gridRow.addView(cardView)
+                }
+                // فراغات تكمل الصف حتى تتساوى عروض البطاقات
+                repeat(columns - chunk.size) {
+                    gridRow.addView(space(10).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(10), dp(1))
+                    })
+                    gridRow.addView(space(1).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                        )
+                    })
+                }
+                content.addView(gridRow)
+            }
+        }
+    }
+
+    private fun productCard(product: WaterProduct, imageHeightDp: Int): View {
+        val card = card().apply {
+            setPadding(dp(10), dp(10), dp(10), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        // صورة الصنف تتأقلم مع حجم البطاقة: قص مركزي بنسبة ثابتة
+        // دون تشويه، والضغط عليها يكبّرها بملء الشاشة.
         val productImage = ImageView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(190)
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(imageHeightDp)
             )
             scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(Palette.PALE)
             setImageResource(R.drawable.design)
+            if (!product.available) alpha = 0.55f
+            contentDescription = "صورة ${product.name}"
+            setOnClickListener { showProductImage(product) }
         }
         ProductImage.loadInto(product.imageUrl, productImage)
         card.addFull(productImage)
-        val top = row()
-        val titles = column(0).apply { setPadding(dp(12), 0, dp(12), 0) }
-        titles.addFull(text("${product.icon} ${product.name}", 18f, Palette.INK, bold = true))
-        titles.addFull(text(product.size, 15f, Palette.BLUE, bold = true))
-        top.addWeighted(titles)
-        card.addView(top)
+        card.addFull(
+            text("${product.icon} ${product.name}", 16f, Palette.INK, bold = true)
+                .apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
+            8
+        )
+        card.addFull(text(product.size, 14f, Palette.BLUE, bold = true))
         if (product.description.isNotBlank()) {
-            card.addFull(text(product.description, 14f, Palette.MUTED), 8)
+            card.addFull(
+                text(product.description, 13f, Palette.MUTED)
+                    .apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
+                4
+            )
         }
-        val bottom = row()
-        bottom.addWeighted(
-            text(WaterLogic.formatPrice(product.price), 19f, Palette.DEEP, bold = true)
+        // فراغ مرن يدفع السعر والزر لأسفل فتتساوى البطاقات
+        card.addView(space(6).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        })
+        card.addFull(
+            text(WaterLogic.formatPrice(product.price), 18f, Palette.DEEP, bold = true), 6
         )
         if (product.available) {
             val qty = cart[product.id]?.quantity ?: 0
             if (qty == 0) {
-                bottom.addView(primaryButton("أضف إلى السلة") {
+                card.addFull(primaryButton("أضف إلى السلة") {
                     cart[product.id] = CartLine(product, 1)
                     toast("أُضيف إلى السلة")
                     render()
-                })
+                }, 6)
             } else {
-                bottom.addView(softButton("−") {
+                val qtyRow = row().apply { gravity = Gravity.CENTER }
+                qtyRow.addView(softButton("−") {
                     if (qty <= 1) cart.remove(product.id)
                     else cart[product.id] = CartLine(product, qty - 1)
                     render()
                 })
-                bottom.addView(
+                qtyRow.addView(
                     text("  $qty  ", 18f, Palette.INK, bold = true, gravity = Gravity.CENTER)
                 )
-                bottom.addView(softButton("+") {
+                qtyRow.addView(softButton("+") {
                     cart[product.id] = CartLine(product, qty + 1)
                     render()
                 })
+                card.addFull(qtyRow, 6)
             }
         } else {
-            bottom.addView(text("غير متوفر حاليًا", 15f, Palette.RED, bold = true))
+            card.addFull(
+                text("غير متوفر حاليًا", 15f, Palette.RED, bold = true,
+                    gravity = Gravity.CENTER), 6
+            )
         }
-        card.addFull(bottom, 10)
         return card
+    }
+
+    /** صورة المنتج مكبّرة بملء الشاشة مع تقريب بالأصابع وإغلاق واضح. */
+    private fun showProductImage(product: WaterProduct) {
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val frame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val zoom = ZoomImageView(this).apply {
+            setImageResource(R.drawable.design)
+            contentDescription = "صورة ${product.name} مكبرة"
+        }
+        ProductImage.loadInto(product.imageUrl, zoom)
+        frame.addView(
+            zoom, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        val caption = text(
+            "${product.name} – ${product.size} – ${WaterLogic.formatPrice(product.price)}",
+            16f, Color.WHITE, bold = true, gravity = Gravity.CENTER
+        ).apply {
+            setBackgroundColor(0x99000000.toInt())
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+        }
+        frame.addView(
+            caption, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        )
+        val close = softButton("✕ إغلاق", Color.WHITE) { dialog.dismiss() }.apply {
+            setBackgroundColor(0x99000000.toInt())
+        }
+        frame.addView(
+            close, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply { setMargins(dp(12), dp(12), dp(12), dp(12)) }
+        )
+        dialog.setContentView(frame)
+        dialog.show()
     }
 
     private fun renderCart(content: LinearLayout) {
@@ -402,6 +600,7 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 setImageResource(R.drawable.design)
+                setOnClickListener { showProductImage(line.product) }
             }
             ProductImage.loadInto(line.product.imageUrl, cartImage)
             cartTop.addView(cartImage)

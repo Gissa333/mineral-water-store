@@ -47,6 +47,50 @@ class WaterLogicTest {
     }
 
     @Test
+    fun seedProductsOrganizeIntoSections() {
+        val sections = WaterLogic.organizedProducts(WaterLogic.seedProducts(1000L))
+        assertEquals(
+            listOf(
+                WaterLogic.CATEGORY_SMALL_CARTONS,
+                WaterLogic.CATEGORY_LARGE_CARTONS,
+                WaterLogic.CATEGORY_GLASS,
+                WaterLogic.CATEGORY_BOTTLES,
+                WaterLogic.CATEGORY_GALLONS
+            ),
+            sections.map { it.first }
+        )
+        // كراتين صغيرة: 330 قبل 600
+        assertEquals(
+            listOf("seed-330x40", "seed-600x30"),
+            sections[0].second.map { it.id }
+        )
+        assertEquals(330.0, WaterLogic.volumeMl(sections[0].second[0]), 0.001)
+        assertEquals(1500.0, WaterLogic.volumeMl(sections[1].second[0]), 0.001)
+        assertEquals(19000.0, WaterLogic.volumeMl(sections[4].second[0]), 0.001)
+    }
+
+    @Test
+    fun unavailableProductsGoLastInSection() {
+        val items = listOf(
+            WaterProduct(id = "off", name = "مياه", size = "كرتون 200 مل × 40",
+                price = 10.0, available = false),
+            WaterProduct(id = "on", name = "مياه", size = "كرتون 600 مل × 30",
+                price = 20.0, available = true)
+        )
+        val section = WaterLogic.organizedProducts(items).single()
+        assertEquals(listOf("on", "off"), section.second.map { it.id })
+    }
+
+    @Test
+    fun columnsAdaptToScreenWidth() {
+        assertEquals(1, WaterLogic.columnsForWidth(300))
+        assertEquals(2, WaterLogic.columnsForWidth(360))
+        assertEquals(2, WaterLogic.columnsForWidth(411))
+        assertEquals(3, WaterLogic.columnsForWidth(700))
+        assertEquals(4, WaterLogic.columnsForWidth(1000))
+    }
+
+    @Test
     fun priceFormatting() {
         assertEquals("18 ر.س", WaterLogic.formatPrice(18.0))
         assertEquals("18.50 ر.س", WaterLogic.formatPrice(18.5))

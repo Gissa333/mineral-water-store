@@ -167,6 +167,90 @@ object WaterLogic {
     fun newConfirmationCode(seed: Long): String =
         ((seed % 9000L) + 1000L).toString()
 
+    // ---------- تنظيم الأصناف تلقائيًا ----------
+
+    const val CATEGORY_SMALL_CARTONS = "كراتين صغيرة"
+    const val CATEGORY_LARGE_CARTONS = "كراتين كبيرة"
+    const val CATEGORY_BOTTLES = "قوارير"
+    const val CATEGORY_GALLONS = "جالونات"
+    const val CATEGORY_GLASS = "عبوات زجاجية"
+    const val CATEGORY_OTHER = "أصناف أخرى"
+
+    /** ترتيب الأقسام في المتجر من الأصغر إلى الأكبر. */
+    val CATEGORY_ORDER = listOf(
+        CATEGORY_SMALL_CARTONS, CATEGORY_LARGE_CARTONS, CATEGORY_GLASS,
+        CATEGORY_BOTTLES, CATEGORY_GALLONS, CATEGORY_OTHER
+    )
+
+    private fun normalizeDigits(text: String): String = text.map { ch ->
+        when (ch) {
+            in '٠'..'٩' -> ('0' + (ch - '٠'))
+            in '۰'..'۹' -> ('0' + (ch - '۰'))
+            '٫' -> '.'
+            else -> ch
+        }
+    }.joinToString("")
+
+    /**
+     * حجم العبوة الواحدة بالمليلتر مستنتجًا من اسم الصنف وحجمه:
+     * «330 مل» = 330، و«1.5 لتر» = 1500، و«19 لتر» = 19000.
+     * صفر يعني لم يُعرف الحجم.
+     */
+    fun volumeMl(product: WaterProduct): Double {
+        val text = normalizeDigits("${product.name} ${product.size}").lowercase()
+        val ml = Regex("""(\d+(?:\.\d+)?)\s*(?:مل|ml|مليلتر)""").find(text)
+        if (ml != null) return ml.groupValues[1].toDoubleOrNull() ?: 0.0
+        val liters = Regex("""(\d+(?:\.\d+)?)\s*(?:لتر|liter|litre|l\b)""").find(text)
+        if (liters != null) return (liters.groupValues[1].toDoubleOrNull() ?: 0.0) * 1000.0
+        return 0.0
+    }
+
+    /** قسم الصنف مستنتجًا من بياناته دون حقل تصنيف إضافي. */
+    fun categoryOf(product: WaterProduct): String {
+        val text = normalizeDigits("${product.name} ${product.size} ${product.description}")
+            .lowercase()
+        val volume = volumeMl(product)
+        return when {
+            "زجاج" in text || "glass" in text -> CATEGORY_GLASS
+            "جالون" in text || "برّادة" in text || "برادة" in text ||
+                "gallon" in text || volume >= 10_000.0 -> CATEGORY_GALLONS
+            "كرتون" in text || "carton" in text ->
+                if (volume in 1.0..600.0) CATEGORY_SMALL_CARTONS
+                else CATEGORY_LARGE_CARTONS
+            "قارورة" in text || "عبوة" in text || volume > 0.0 -> CATEGORY_BOTTLES
+            else -> CATEGORY_OTHER
+        }
+    }
+
+    /**
+     * ينظم الأصناف في أقسام مرتبة: المتوفر أولًا داخل كل قسم،
+     * ثم الحجم تصاعديًا فالسعر فترتيب الأدمن فالاسم. غير المتوفر
+     * يبقى ظاهرًا بعلامته لكنه يتأخر لآخر قسمه.
+     */
+    fun organizedProducts(
+        products: List<WaterProduct>
+    ): List<Pair<String, List<WaterProduct>>> {
+        val grouped = products.groupBy { categoryOf(it) }
+        return CATEGORY_ORDER.mapNotNull { category ->
+            val items = grouped[category] ?: return@mapNotNull null
+            category to items.sortedWith(
+                compareByDescending<WaterProduct> { it.available }
+                    .thenBy { if (volumeMl(it) > 0.0) volumeMl(it) else Double.MAX_VALUE }
+                    .thenBy { it.price }
+                    .thenBy { it.sortOrder }
+                    .thenBy { it.name }
+            )
+        }
+    }
+
+    /** عدد أعمدة شبكة العرض بحسب عرض الشاشة بالـdp. */
+    fun columnsForWidth(widthDp: Int): Int = when {
+        widthDp < 320 -> 1
+        widthDp < 600 -> 2
+        widthDp < 900 -> 3
+        else -> 4
+    }
+
     /** الأصناف الابتدائية التي يزرعها تطبيق التحكم عند التفعيل الأول. */
     fun seedProducts(now: Long): List<WaterProduct> = listOf(
         WaterProduct(
