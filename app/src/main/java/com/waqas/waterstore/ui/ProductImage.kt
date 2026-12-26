@@ -126,9 +126,10 @@ object ProductImage {
     }
 
     /**
-     * يعرض الصورة دون حجب الواجهة، ويضبط مقاسها على حجم العرض:
-     * صورة كبيرة تُصغّر بقص مركزي يملأ البطاقة دون تشويه، وصورة
-     * أصغر من البطاقة تُعرض بحجمها الطبيعي دون تمديد مشوّه.
+     * يعرض الصورة دون حجب الواجهة داخل إطارها الثابت: قص مركزي
+     * يملأ الإطار كاملًا مهما كانت الصورة طويلة أو عريضة، دون
+     * تشويه ودون أن يغيّر حجم الصورة الأصلي أبعاد البطاقة.
+     * صورة التكبير بملء الشاشة تبقى بمصفوفتها الخاصة.
      * عند الفشل تبقى الصورة الافتراضية.
      */
     fun loadInto(value: String, target: ImageView) {
@@ -147,17 +148,10 @@ object ProductImage {
     }
 
     private fun applyAdaptive(target: ImageView, bitmap: Bitmap) {
-        val apply = {
-            val viewW = target.width
-            val viewH = target.height
-            target.scaleType =
-                if (viewW > 0 && viewH > 0 &&
-                    bitmap.width < viewW && bitmap.height < viewH
-                ) ImageView.ScaleType.CENTER_INSIDE
-                else ImageView.ScaleType.CENTER_CROP
-            target.setImageBitmap(bitmap)
+        if (target !is ZoomImageView) {
+            target.adjustViewBounds = false
+            target.scaleType = ImageView.ScaleType.CENTER_CROP
         }
-        if (target.width > 0 && target.height > 0) apply()
-        else target.post { apply() }
+        target.setImageBitmap(bitmap)
     }
 }

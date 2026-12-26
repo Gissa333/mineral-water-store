@@ -262,12 +262,45 @@ object WaterLogic {
         if (product.available) "متوفر" else "غير متوفر حاليًا"
     )
 
-    /** عدد أعمدة شبكة العرض بحسب عرض الشاشة بالـdp. */
+    /** عدد أعمدة شبكة العرض: عمودان على الهاتف دائمًا كمتجر منظم. */
     fun columnsForWidth(widthDp: Int): Int = when {
-        widthDp < 320 -> 1
         widthDp < 600 -> 2
         widthDp < 900 -> 3
-        else -> 4
+        widthDp < 1200 -> 4
+        else -> 5
+    }
+
+    /**
+     * أبعاد بطاقة المنتج الثابتة بالـdp: إطار صورة محدود الارتفاع
+     * لا يتجاوز ثلث البطاقة مهما كانت أبعاد الصورة المرفوعة،
+     * وبقية البطاقة نصوص وسعر وزر بارتفاعات ثابتة لا تُقص.
+     * على هاتف 360dp: عمودان، بطاقة 159dp، صورة 87dp،
+     * وارتفاع البطاقة الكلي 261dp.
+     */
+    data class ProductGridMetrics(
+        val columns: Int,
+        val cardWidthDp: Int,
+        val imageHeightDp: Int,
+        val cardHeightDp: Int
+    )
+
+    // ارتفاع منطقة النص والسعر والزر والحشوات والمسافات داخل البطاقة
+    const val CARD_BODY_HEIGHT_DP = 174
+
+    fun productGridMetrics(screenWidthDp: Int): ProductGridMetrics {
+        val columns = columnsForWidth(screenWidthDp)
+        // حشوة المحتوى 16dp من كل جانب ومسافة 10dp بين الأعمدة
+        val cardWidth = ((screenWidthDp - 32 - (columns - 1) * 10) / columns)
+            .coerceAtLeast(120)
+        // الصورة نحو 55% من عرض البطاقة وبحد أقصى 88dp،
+        // فلا تتجاوز ثلث ارتفاع البطاقة أبدًا
+        val imageHeight = (cardWidth * 55 / 100).coerceIn(76, 88)
+        return ProductGridMetrics(
+            columns = columns,
+            cardWidthDp = cardWidth,
+            imageHeightDp = imageHeight,
+            cardHeightDp = imageHeight + CARD_BODY_HEIGHT_DP
+        )
     }
 
     /** الأصناف الابتدائية التي يزرعها تطبيق التحكم عند التفعيل الأول. */

@@ -83,11 +83,35 @@ class WaterLogicTest {
 
     @Test
     fun columnsAdaptToScreenWidth() {
-        assertEquals(1, WaterLogic.columnsForWidth(300))
+        assertEquals(2, WaterLogic.columnsForWidth(300))
         assertEquals(2, WaterLogic.columnsForWidth(360))
         assertEquals(2, WaterLogic.columnsForWidth(411))
-        assertEquals(3, WaterLogic.columnsForWidth(700))
-        assertEquals(4, WaterLogic.columnsForWidth(1000))
+        assertEquals(3, WaterLogic.columnsForWidth(600))
+        assertEquals(4, WaterLogic.columnsForWidth(700))
+        assertEquals(5, WaterLogic.columnsForWidth(1000))
+    }
+
+    @Test
+    fun productGridMetricsAreCompactAndFixed() {
+        // هاتف نموذجي 360dp: عمودان وبطاقة مضغوطة بصورة محدودة
+        val phone = WaterLogic.productGridMetrics(360)
+        assertEquals(2, phone.columns)
+        assertEquals(159, phone.cardWidthDp)
+        assertEquals(87, phone.imageHeightDp)
+        assertEquals(261, phone.cardHeightDp)
+        // الصورة لا تتجاوز ثلث البطاقة أبدًا على أي عرض
+        listOf(300, 360, 411, 600, 700, 1000, 1280).forEach { width ->
+            val metrics = WaterLogic.productGridMetrics(width)
+            assertTrue(
+                "image too tall at $width",
+                metrics.imageHeightDp * 3 <= metrics.cardHeightDp + 3
+            )
+            assertTrue(metrics.imageHeightDp <= 88)
+            assertEquals(
+                metrics.imageHeightDp + WaterLogic.CARD_BODY_HEIGHT_DP,
+                metrics.cardHeightDp
+            )
+        }
     }
 
     @Test

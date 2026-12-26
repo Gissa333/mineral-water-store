@@ -266,28 +266,35 @@ class MainActivity : Activity() {
             setImageResource(R.drawable.design)
             scaleType = ImageView.ScaleType.CENTER_CROP
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(210)
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(72)
             )
         }
         root.addView(banner)
 
         val titleBar = row().apply {
             setBackgroundColor(Palette.DEEP)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setPadding(dp(12), dp(5), dp(12), dp(5))
         }
         val title = text(
-            "وقاص – مياه معدنية طبيعية", 19f,
+            "وقاص – مياه معدنية طبيعية", 17f,
             android.graphics.Color.WHITE, bold = true
         )
         titleBar.addWeighted(title)
         val accountLabel = if (client.isSignedIn) client.email else "تسجيل الدخول"
-        titleBar.addView(softButton(accountLabel) { tab = TAB_ACCOUNT; render() })
+        titleBar.addView(softButton(accountLabel) { tab = TAB_ACCOUNT; render() }.apply {
+            minimumHeight = dp(36)
+            minHeight = dp(36)
+            maxWidth = dp(150)
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(10), 0, dp(10), 0)
+        })
         root.addView(titleBar)
 
         // شريط التبويبات
         val tabs = row().apply {
             setBackgroundColor(android.graphics.Color.WHITE)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         val cartCount = WaterLogic.cartCount(cart.values.toList())
         listOf(
@@ -296,8 +303,14 @@ class MainActivity : Activity() {
             TAB_ORDERS to "طلباتي",
             TAB_ACCOUNT to "حسابي"
         ).forEach { (id, label) ->
-            val button = if (tab == id) primaryButton(label) { tab = id; render() }
-            else softButton(label) { tab = id; render() }
+            val button = (if (tab == id) primaryButton(label) { tab = id; render() }
+            else softButton(label) { tab = id; render() }).apply {
+                minimumHeight = dp(40)
+                minHeight = dp(40)
+                textSize = 14f
+                isSingleLine = true
+                setPadding(dp(4), 0, dp(4), 0)
+            }
             tabs.addWeighted(button)
         }
         root.addView(tabs)
@@ -318,10 +331,6 @@ class MainActivity : Activity() {
     }
 
     private fun renderProducts(content: LinearLayout) {
-        content.addFull(
-            text("نقاء.. صحة.. حياة", 20f, Palette.DEEP, bold = true, gravity = Gravity.CENTER)
-        )
-        content.addFull(space(8))
         when {
             loading -> content.addFull(
                 text("جارٍ تحميل الأصناف…", 16f, Palette.MUTED, gravity = Gravity.CENTER)
@@ -363,32 +372,49 @@ class MainActivity : Activity() {
                 }, 600L)
             }
         })
+        searchInput.minimumHeight = dp(46)
+        searchInput.minHeight = dp(46)
+        searchInput.setPadding(dp(14), 0, dp(14), 0)
         content.addFull(searchInput)
-        content.addFull(space(8))
+        searchInput.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
+        )
+        content.addFull(space(6))
 
         val sections = WaterLogic.organizedProducts(products)
         // شريط أقسام للتصفية السريعة
         val chips = row()
-        val allChip = if (selectedCategory.isEmpty())
-            primaryButton("الكل (${products.size})") { selectedCategory = ""; render() }
-        else softButton("الكل (${products.size})") { selectedCategory = ""; render() }
+        fun compactChip(button: android.widget.Button) = button.apply {
+            minimumHeight = dp(38)
+            minHeight = dp(38)
+            textSize = 13f
+            isSingleLine = true
+            setPadding(dp(12), 0, dp(12), 0)
+        }
+        val allChip = compactChip(
+            if (selectedCategory.isEmpty())
+                primaryButton("الكل (${products.size})") { selectedCategory = ""; render() }
+            else softButton("الكل (${products.size})") { selectedCategory = ""; render() }
+        )
         chips.addView(allChip)
         sections.forEach { (category, items) ->
             chips.addView(space(8).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(8), dp(1))
             })
-            val chip = if (selectedCategory == category)
-                primaryButton("$category (${items.size})") { render() }
-            else softButton("$category (${items.size})") {
-                selectedCategory = category; render()
-            }
+            val chip = compactChip(
+                if (selectedCategory == category)
+                    primaryButton("$category (${items.size})") { render() }
+                else softButton("$category (${items.size})") {
+                    selectedCategory = category; render()
+                }
+            )
             chips.addView(chip)
         }
         content.addFull(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(chips)
         })
-        content.addFull(space(6))
+        content.addFull(space(4))
 
         val query = productSearch.trim()
         val visibleSections = sections
@@ -413,17 +439,14 @@ class MainActivity : Activity() {
             return
         }
 
-        val screenWidthDp = resources.configuration.screenWidthDp
-        val columns = WaterLogic.columnsForWidth(screenWidthDp)
-        // عرض البطاقة بعد حشوة المحتوى والمسافات بين الأعمدة
-        val cardWidthDp = ((screenWidthDp - 32 - (columns - 1) * 10) / columns)
-            .coerceAtLeast(120)
-        // صورة بنسبة 4:3 ثابتة تتأقلم مع حجم البطاقة والشاشة
-        val imageHeightDp = (cardWidthDp * 3 / 4).coerceIn(90, 260)
+        val metrics = WaterLogic.productGridMetrics(
+            resources.configuration.screenWidthDp
+        )
+        val columns = metrics.columns
 
         visibleSections.forEach { (category, items) ->
-            val header = row().apply { setPadding(0, dp(10), 0, dp(6)) }
-            header.addWeighted(text(category, 18f, Palette.DEEP, bold = true))
+            val header = row().apply { setPadding(0, dp(8), 0, dp(4)) }
+            header.addWeighted(text(category, 16f, Palette.DEEP, bold = true))
             header.addView(text("${items.size} صنف", 13f, Palette.MUTED))
             content.addFull(header)
             items.chunked(columns).forEach { chunk ->
@@ -438,16 +461,14 @@ class MainActivity : Activity() {
                     if (index > 0) gridRow.addView(space(10).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(10), dp(1))
                     })
-                    // ارتفاع صريح محسوب: MATCH_PARENT داخل صف
-                    // WRAP_CONTENT داخل ScrollView قياس هش انهارت به
-                    // البطاقات إلى خط رفيع فارغ في 1.1.3.
+                    // بطاقة متساوية الارتفاع الثابت لكل المنتجات
                     val cardView = try {
-                        productCard(product, imageHeightDp)
+                        productCard(product, metrics.imageHeightDp)
                     } catch (e: Exception) {
                         simpleProductCard(product)
                     }
                     cardView.layoutParams = LinearLayout.LayoutParams(
-                        0, dp(imageHeightDp + 252), 1f
+                        0, dp(metrics.cardHeightDp), 1f
                     )
                     gridRow.addView(cardView)
                 }
@@ -458,7 +479,7 @@ class MainActivity : Activity() {
                     })
                     gridRow.addView(space(1).apply {
                         layoutParams = LinearLayout.LayoutParams(
-                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                            0, dp(metrics.cardHeightDp), 1f
                         )
                     })
                 }
@@ -467,20 +488,25 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * بطاقة منتج مضغوطة كمتجر منظم: إطار صورة ثابت الارتفاع
+     * تُقص الصورة داخله مركزيًا مهما طالت، ثم اسم وحجم ووصف
+     * وسعر وزر بارتفاعات ثابتة كلها ظاهرة دون قص. لا يُستخدم
+     * addFull هنا لأنه يستبدل ارتفاع الصورة الثابت بارتفاعها
+     * الأصلي، وهو سبب البطاقة الضخمة في النسخة السابقة.
+     */
     private fun productCard(product: WaterProduct, imageHeightDp: Int): View {
         val card = card().apply {
-            setPadding(dp(10), dp(10), dp(10), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        // صورة الصنف تتأقلم مع حجم البطاقة: قص مركزي بنسبة ثابتة
-        // دون تشويه، والضغط عليها يكبّرها بملء الشاشة.
+        fun addFixed(view: View, heightDp: Int, topMarginDp: Int = 0) {
+            view.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp)
+            ).apply { topMargin = dp(topMarginDp) }
+            card.addView(view)
+        }
         val productImage = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(imageHeightDp)
-            )
+            adjustViewBounds = false
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(Palette.PALE)
             setImageResource(R.drawable.design)
@@ -489,57 +515,95 @@ class MainActivity : Activity() {
             setOnClickListener { showProductImage(product) }
         }
         ProductImage.loadInto(product.imageUrl, productImage)
-        card.addFull(productImage)
-        card.addFull(
-            text("${product.icon} ${product.name}", 16f, Palette.INK, bold = true)
-                .apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
-            8
+        addFixed(productImage, imageHeightDp)
+        addFixed(
+            text("${product.icon} ${product.name}", 15f, Palette.INK, bold = true)
+                .apply {
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    gravity = Gravity.TOP or Gravity.START
+                    includeFontPadding = false
+                    setLineSpacing(0f, 1.1f)
+                },
+            38, 6
         )
-        card.addFull(text(product.size, 14f, Palette.BLUE, bold = true))
-        if (product.description.isNotBlank()) {
-            card.addFull(
-                text(product.description, 13f, Palette.MUTED)
-                    .apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
-                4
-            )
-        }
-        // فراغ مرن يدفع السعر والزر لأسفل فتتساوى البطاقات
-        card.addView(space(6).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
-        })
-        card.addFull(
-            text(WaterLogic.formatPrice(product.price), 18f, Palette.DEEP, bold = true), 6
+        addFixed(
+            text(product.size, 13f, Palette.BLUE, bold = true).apply {
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                includeFontPadding = false
+            },
+            18, 2
+        )
+        addFixed(
+            text(
+                product.description.ifBlank { " " }, 12f, Palette.MUTED
+            ).apply {
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                includeFontPadding = false
+            },
+            16, 2
+        )
+        addFixed(
+            text(WaterLogic.formatPrice(product.price), 17f, Palette.DEEP, bold = true)
+                .apply {
+                    isSingleLine = true
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                    includeFontPadding = false
+                },
+            24, 4
         )
         if (product.available) {
             val qty = cart[product.id]?.quantity ?: 0
             if (qty == 0) {
-                card.addFull(primaryButton("أضف إلى السلة") {
-                    cart[product.id] = CartLine(product, 1)
-                    toast("أُضيف إلى السلة")
-                    render()
-                }, 6)
+                addFixed(
+                    primaryButton("أضف إلى السلة") {
+                        cart[product.id] = CartLine(product, 1)
+                        toast("أُضيف إلى السلة")
+                        render()
+                    }.apply {
+                        minimumHeight = dp(42)
+                        minHeight = dp(42)
+                        textSize = 15f
+                        isSingleLine = true
+                        setPadding(dp(8), 0, dp(8), 0)
+                    },
+                    42, 6
+                )
             } else {
                 val qtyRow = row().apply { gravity = Gravity.CENTER }
-                qtyRow.addView(softButton("−") {
+                fun qtyButton(label: String, action: () -> Unit) =
+                    softButton(label, onClick = action).apply {
+                        minimumHeight = dp(42)
+                        minHeight = dp(42)
+                        minimumWidth = dp(48)
+                        minWidth = dp(48)
+                        textSize = 18f
+                        setPadding(0, 0, 0, 0)
+                    }
+                qtyRow.addView(qtyButton("−") {
                     if (qty <= 1) cart.remove(product.id)
                     else cart[product.id] = CartLine(product, qty - 1)
                     render()
                 })
                 qtyRow.addView(
-                    text("  $qty  ", 18f, Palette.INK, bold = true, gravity = Gravity.CENTER)
+                    text("  $qty  ", 17f, Palette.INK, bold = true,
+                        gravity = Gravity.CENTER)
                 )
-                qtyRow.addView(softButton("+") {
+                qtyRow.addView(qtyButton("+") {
                     cart[product.id] = CartLine(product, qty + 1)
                     render()
                 })
-                card.addFull(qtyRow, 6)
+                addFixed(qtyRow, 42, 6)
             }
         } else {
-            card.addFull(
-                text("غير متوفر حاليًا", 15f, Palette.RED, bold = true,
-                    gravity = Gravity.CENTER), 6
+            addFixed(
+                text("غير متوفر حاليًا", 14f, Palette.RED, bold = true,
+                    gravity = Gravity.CENTER),
+                42, 6
             )
         }
         return card
@@ -551,24 +615,36 @@ class MainActivity : Activity() {
      */
     private fun simpleProductCard(product: WaterProduct): View {
         val card = card().apply {
-            setPadding(dp(10), dp(10), dp(10), dp(12))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         WaterLogic.productSummaryLines(product).forEachIndexed { index, line ->
             card.addFull(
                 text(
-                    line, if (index == 0) 16f else 14f,
+                    line, if (index == 0) 15f else 13f,
                     if (index == 0) Palette.INK else Palette.MUTED,
                     bold = index == 0
-                ), if (index == 0) 0 else 4
+                ).apply {
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, if (index == 0) 0 else 4
             )
         }
         if (product.available) {
-            card.addFull(primaryButton("أضف إلى السلة") {
+            val addButton = primaryButton("أضف إلى السلة") {
                 val qty = cart[product.id]?.quantity ?: 0
                 cart[product.id] = CartLine(product, qty + 1)
                 toast("أُضيف إلى السلة")
                 render()
-            }, 8)
+            }.apply {
+                minimumHeight = dp(42)
+                minHeight = dp(42)
+                textSize = 15f
+                setPadding(dp(8), 0, dp(8), 0)
+            }
+            card.addFull(addButton, 8)
+            addButton.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
+            ).apply { topMargin = dp(8) }
         }
         return card
     }
