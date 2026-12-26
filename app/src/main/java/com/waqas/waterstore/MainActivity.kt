@@ -24,6 +24,7 @@ import com.waqas.waterstore.net.FirebaseClient
 import com.waqas.waterstore.net.FirebaseException
 import com.waqas.waterstore.ui.LocationHelper
 import com.waqas.waterstore.ui.Palette
+import com.waqas.waterstore.ui.ProductImage
 import com.waqas.waterstore.ui.addFull
 import com.waqas.waterstore.ui.addWeighted
 import com.waqas.waterstore.ui.card
@@ -329,14 +330,18 @@ class MainActivity : Activity() {
 
     private fun productCard(product: WaterProduct): View {
         val card = card()
-        val top = row()
-        val iconView = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
+        // صورة الصنف المرفوعة من الأدمن بعرض البطاقة، وبديلها
+        // تصميم هوية وقاص عند غياب الصورة.
+        val productImage = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(190)
+            )
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setImageResource(R.drawable.ic_launcher)
+            setImageResource(R.drawable.design)
         }
-        if (product.imageUrl.isNotBlank()) loadRemoteImage(product.imageUrl, iconView)
-        top.addView(iconView)
+        ProductImage.loadInto(product.imageUrl, productImage)
+        card.addFull(productImage)
+        val top = row()
         val titles = column(0).apply { setPadding(dp(12), 0, dp(12), 0) }
         titles.addFull(text("${product.icon} ${product.name}", 18f, Palette.INK, bold = true))
         titles.addFull(text(product.size, 15f, Palette.BLUE, bold = true))
@@ -392,12 +397,20 @@ class MainActivity : Activity() {
         }
         lines.forEach { line ->
             val card = card()
-            card.addFull(
-                text(
-                    "${line.product.name} – ${line.product.size}",
-                    16f, Palette.INK, bold = true
-                )
-            )
+            val cartTop = row()
+            val cartImage = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageResource(R.drawable.design)
+            }
+            ProductImage.loadInto(line.product.imageUrl, cartImage)
+            cartTop.addView(cartImage)
+            val cartTitle = text(
+                "${line.product.name} – ${line.product.size}",
+                16f, Palette.INK, bold = true
+            ).apply { setPadding(dp(12), 0, dp(12), 0) }
+            cartTop.addWeighted(cartTitle)
+            card.addFull(cartTop)
             val row = row()
             row.addWeighted(
                 text(
