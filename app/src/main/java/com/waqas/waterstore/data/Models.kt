@@ -265,7 +265,7 @@ object WaterLogic {
     /** عدد أعمدة شبكة العرض: عمودان على الهاتف دائمًا كمتجر منظم. */
     fun columnsForWidth(widthDp: Int): Int = when {
         widthDp < 600 -> 2
-        widthDp < 900 -> 3
+        widthDp < 680 -> 3
         widthDp < 1200 -> 4
         else -> 5
     }
