@@ -1,0 +1,123 @@
+rules_version = '2';
+
+// قواعد أمان خادم مياه وقاص المعدنية (مشروع Firebase خاص بالمياه)
+// © 2026 وقاص عباس جاويش التوم — جميع الحقوق محفوظة.
+//
+// النموذج:
+// - water_meta/store: adminUid, storeName, createdAt
+//   يُنشأ مرة واحدة عند تفعيل أول حساب تحكم من تطبيق الأدمن،
+//   وصاحبه وحده هو حساب التحكم بعدها.
+// - water_products/{id}: name, size, description, price,
+//   available, imageUrl, icon, sortOrder, createdAt, updatedAt
+//   قراءة عامة للمتجر، والكتابة والحذف لحساب التحكم وحده.
+// - water_orders/{id}: ownerId, customerName, customerPhone,
+//   customerAddress, notes, itemsText, total, status
+//   (new/preparing/on_the_way/delivered/cancelled),
+//   createdAt, updatedAt
+//   العميل ينشئ طلبًا باسمه ويرى طلباته وحده ويلغي الجديد منها،
+//   وحساب التحكم يرى الكل ويغيّر الحالة.
+// - water_customers/{uid}: name, phone, email, createdAt, updatedAt
+//   بيانات العميل الأساسية، يراها صاحبها وحساب التحكم.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function metaPath() {
+      return /databases/$(database)/documents/water_meta/store;
+    }
+
+    function isWaterAdmin() {
+      return signedIn()
+        && exists(metaPath())
+        && get(metaPath()).data.adminUid == request.auth.uid;
+    }
+
+    function validProduct(data) {
+      return data.keys().hasOnly(
+          ['name', 'size', 'description', 'price', 'available',
+           'imageUrl', 'icon', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasAll(
+          ['name', 'size', 'price', 'available', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() > 0
+        && data.size is string
+        && data.price is number && data.price >= 0
+        && data.available is bool;
+    }
+
+    // مستند تفعيل المتجر: قراءة عامة ليعرف المتجر أنه مفعّل،
+    // والإنشاء مرة واحدة لأول حساب تحكم، وبعدها للتحكم وحده.
+    match /water_meta/{docId} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && docId == 'store'
+        && request.resource.data.adminUid == request.auth.uid
+        && request.resource.data.keys().hasOnly(
+          ['adminUid', 'storeName', 'createdAt']);
+      allow update, delete: if isWaterAdmin();
+    }
+
+    // الأصناف: كتالوج عام للقراءة، وإدارة كاملة للتحكم وحده
+    // (إضافة وتعديل وحذف فعلي تنعكس فورًا في المتجر).
+    match /water_products/{productId} {
+      allow get, list: if true;
+      allow create, update: if isWaterAdmin()
+        && validProduct(request.resource.data);
+      allow delete: if isWaterAdmin();
+    }
+
+    // الطلبات: العميل لطلباته، والتحكم لكل الطلبات وحالاتها.
+    match /water_orders/{orderId} {
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'new'
+        && request.resource.data.keys().hasOnly(
+          ['ownerId', 'customerName', 'customerPhone',
+           'customerAddress', 'notes', 'itemsText', 'total',
+           'status', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll(
+          ['ownerId', 'customerName', 'customerPhone',
+           'customerAddress', 'itemsText', 'total', 'status',
+           'createdAt', 'updatedAt'])
+        && request.resource.data.total is number
+        && request.resource.data.total >= 0;
+      allow get, list: if signedIn()
+        && (resource.data.ownerId == request.auth.uid
+          || isWaterAdmin());
+      allow update: if (isWaterAdmin()
+          && request.resource.data.diff(resource.data)
+               .affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status in
+               ['new', 'preparing', 'on_the_way',
+                'delivered', 'cancelled'])
+        || (signedIn()
+          && resource.data.ownerId == request.auth.uid
+          && resource.data.status == 'new'
+          && request.resource.data.status == 'cancelled'
+          && request.resource.data.diff(resource.data)
+               .affectedKeys().hasOnly(['status', 'updatedAt']));
+      allow delete: if isWaterAdmin();
+    }
+
+    // بيانات العملاء الأساسية: صاحبها وحساب التحكم.
+    match /water_customers/{customerId} {
+      allow get: if signedIn()
+        && (request.auth.uid == customerId || isWaterAdmin());
+      allow list: if isWaterAdmin();
+      allow create, update: if signedIn()
+        && request.auth.uid == customerId
+        && request.resource.data.keys().hasOnly(
+          ['name', 'phone', 'email', 'createdAt', 'updatedAt']);
+      allow delete: if isWaterAdmin();
+    }
+
+    // كل ما عدا ذلك مغلق تمامًا
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
