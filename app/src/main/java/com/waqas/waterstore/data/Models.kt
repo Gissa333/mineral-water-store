@@ -17,7 +17,7 @@ data class WaterProduct(
     val updatedAt: Long = 0L
 )
 
-/** طلب عميل واحد من متجر المياه. */
+/** طلب عميل واحد من متجر المياه مع موقع التسليم وتتبع التوصيل. */
 data class WaterOrder(
     val id: String = "",
     val ownerId: String = "",
@@ -29,32 +29,74 @@ data class WaterOrder(
     val total: Double = 0.0,
     val status: String = STATUS_NEW,
     val createdAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    // موقع تسليم العميل (0,0 تعني لم يُضف موقع)
+    val customerLat: Double = 0.0,
+    val customerLng: Double = 0.0,
+    // موظف التوصيل المسند وإحداثياته الحية
+    val deliveryUid: String = "",
+    val deliveryName: String = "",
+    val deliveryPhone: String = "",
+    val deliveryLat: Double = 0.0,
+    val deliveryLng: Double = 0.0,
+    val deliveryLocationAt: Long = 0L,
+    // بروتوكول التسليم
+    val confirmationCode: String = "",
+    val collectedAmount: Double = 0.0,
+    val paymentMethod: String = "cash_on_delivery",
+    val eventsText: String = ""
 ) {
+    val hasCustomerLocation: Boolean get() = customerLat != 0.0 || customerLng != 0.0
+    val hasDeliveryLocation: Boolean get() = deliveryLat != 0.0 || deliveryLng != 0.0
+
     companion object {
         const val STATUS_NEW = "new"
         const val STATUS_PREPARING = "preparing"
+        const val STATUS_READY = "ready"
+        const val STATUS_ASSIGNED = "assigned"
+        const val STATUS_PICKED_UP = "picked_up"
         const val STATUS_ON_THE_WAY = "on_the_way"
+        const val STATUS_ARRIVED = "arrived"
         const val STATUS_DELIVERED = "delivered"
         const val STATUS_CANCELLED = "cancelled"
 
         val ALL_STATUSES = listOf(
-            STATUS_NEW, STATUS_PREPARING, STATUS_ON_THE_WAY,
+            STATUS_NEW, STATUS_PREPARING, STATUS_READY, STATUS_ASSIGNED,
+            STATUS_PICKED_UP, STATUS_ON_THE_WAY, STATUS_ARRIVED,
             STATUS_DELIVERED, STATUS_CANCELLED
         )
     }
 }
 
+/** موظف توصيل مسجل ينتظر اعتماد التحكم أو معتمد. */
+data class WaterDriver(
+    val uid: String = "",
+    val name: String = "",
+    val phone: String = "",
+    val email: String = "",
+    val approved: Boolean = false,
+    val available: Boolean = true,
+    val lat: Double = 0.0,
+    val lng: Double = 0.0,
+    val locationAt: Long = 0L,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
 /** سطر في سلة الشراء. */
 data class CartLine(val product: WaterProduct, var quantity: Int)
 
-/** دوال نقية قابلة للاختبار: التسميات والمجاميع والتنسيق. */
+/** دوال نقية قابلة للاختبار: التسميات والمجاميع والتنسيق والموقع. */
 object WaterLogic {
 
     fun statusLabel(status: String): String = when (status) {
         WaterOrder.STATUS_NEW -> "جديد"
         WaterOrder.STATUS_PREPARING -> "قيد التجهيز"
-        WaterOrder.STATUS_ON_THE_WAY -> "خرج للتوصيل"
+        WaterOrder.STATUS_READY -> "جاهز للتوصيل"
+        WaterOrder.STATUS_ASSIGNED -> "أُسند لموظف"
+        WaterOrder.STATUS_PICKED_UP -> "تم الاستلام من المتجر"
+        WaterOrder.STATUS_ON_THE_WAY -> "في الطريق إليك"
+        WaterOrder.STATUS_ARRIVED -> "وصل موظف التوصيل"
         WaterOrder.STATUS_DELIVERED -> "تم التسليم"
         WaterOrder.STATUS_CANCELLED -> "ملغي"
         else -> status
@@ -74,6 +116,56 @@ object WaterLogic {
     fun formatPrice(value: Double): String =
         if (value == value.toLong().toDouble()) "${value.toLong()} ر.س"
         else String.format(java.util.Locale.US, "%.2f ر.س", value)
+
+    /** مسافة تقريبية بالكيلومتر بين إحداثيين (هافرساين). */
+    fun distanceKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val r = 6371.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+            kotlin.math.cos(Math.toRadians(lat1)) *
+            kotlin.math.cos(Math.toRadians(lat2)) *
+            kotlin.math.sin(dLng / 2) * kotlin.math.sin(dLng / 2)
+        return r * 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
+    }
+
+    fun formatDistance(km: Double): String =
+        if (km < 1.0) "${(km * 1000).toInt()} متر تقريبًا"
+        else String.format(java.util.Locale.US, "%.1f كم تقريبًا", km)
+
+    /**
+     * يستخرج إحداثيات من نص حر: "24.71, 46.67" أو رابط خرائط
+     * يحوي @24.71,46.67 أو ?q=24.71,46.67 أو !3d..!4d...
+     */
+    fun parseCoordinates(text: String): Pair<Double, Double>? {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return null
+        val patterns = listOf(
+            Regex("""!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)"""),
+            Regex("""@(-?\d+\.\d+),(-?\d+\.\d+)"""),
+            Regex("""[?&]q=(-?\d+\.\d+),(-?\d+\.\d+)"""),
+            Regex("""(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)""")
+        )
+        for (pattern in patterns) {
+            val match = pattern.find(cleaned) ?: continue
+            val lat = match.groupValues[1].toDoubleOrNull() ?: continue
+            val lng = match.groupValues[2].toDoubleOrNull() ?: continue
+            if (lat in -90.0..90.0 && lng in -180.0..180.0 &&
+                (lat != 0.0 || lng != 0.0)
+            ) return lat to lng
+        }
+        return null
+    }
+
+    /** يضيف حدثًا لسجل أحداث الطلب بسطر «وقت|نص». */
+    fun appendEvent(eventsText: String, label: String, now: Long): String {
+        val line = "$now|$label"
+        return if (eventsText.isBlank()) line else "$eventsText\n$line"
+    }
+
+    /** رمز تأكيد تسليم من 4 أرقام يظهر للعميل ويطلبه الموظف. */
+    fun newConfirmationCode(seed: Long): String =
+        ((seed % 9000L) + 1000L).toString()
 
     /** الأصناف الابتدائية التي يزرعها تطبيق التحكم عند التفعيل الأول. */
     fun seedProducts(now: Long): List<WaterProduct> = listOf(

@@ -169,7 +169,19 @@ class FirebaseClient(context: Context) {
                 "total" to order.total,
                 "status" to WaterOrder.STATUS_NEW,
                 "createdAt" to order.createdAt,
-                "updatedAt" to order.updatedAt
+                "updatedAt" to order.updatedAt,
+                "customerLat" to order.customerLat,
+                "customerLng" to order.customerLng,
+                "deliveryUid" to "",
+                "deliveryName" to "",
+                "deliveryPhone" to "",
+                "deliveryLat" to 0.0,
+                "deliveryLng" to 0.0,
+                "deliveryLocationAt" to 0L,
+                "confirmationCode" to order.confirmationCode,
+                "collectedAmount" to 0.0,
+                "paymentMethod" to order.paymentMethod,
+                "eventsText" to order.eventsText
             )
         )
     }
@@ -212,6 +224,152 @@ class FirebaseClient(context: Context) {
         else patchDocument("water_customers", uid, fields)
     }
 
+
+    // ---------- التوصيل والتتبع الحي ----------
+
+    /** طلب واحد بمعرّفه، لشاشة التتبع الحي. */
+    fun fetchOrder(orderId: String): WaterOrder? {
+        ensureFreshToken()
+        val f = getDocumentOrNull("water_orders", orderId) ?: return null
+        return orderFromFields(orderId, f)
+    }
+
+    /** تحديث حقول محددة في طلب (إسناد/حالة/موقع/تحصيل/أحداث). */
+    fun patchOrder(orderId: String, fields: Map<String, Any>) {
+        ensureFreshToken()
+        val all = fields.toMutableMap()
+        all["updatedAt"] = System.currentTimeMillis()
+        patchDocument("water_orders", orderId, all)
+    }
+
+    /** الطلبات الجاهزة للتوصيل وغير المسندة بعد. */
+    fun fetchReadyOrders(): List<WaterOrder> {
+        ensureFreshToken()
+        return queryByField("water_orders", "status", WaterOrder.STATUS_READY)
+            .map { (id, f) -> orderFromFields(id, f) }
+            .filter { it.deliveryUid.isBlank() }
+            .sortedBy { it.createdAt }
+    }
+
+    /** طلبات موظف توصيل بعينه، الأحدث أولًا. */
+    fun fetchDriverOrders(driverUid: String): List<WaterOrder> {
+        ensureFreshToken()
+        return queryByField("water_orders", "deliveryUid", driverUid)
+            .map { (id, f) -> orderFromFields(id, f) }
+            .sortedByDescending { it.createdAt }
+    }
+
+    /** ملف موظف التوصيل الحالي إن سجّل من تطبيق التوصيل. */
+    fun fetchMyDriverProfile(): com.waqas.waterstore.data.WaterDriver? {
+        ensureFreshToken()
+        val f = getDocumentOrNull("water_drivers", uid) ?: return null
+        return driverFromFields(uid, f)
+    }
+
+    /** يسجل/يحدّث ملف موظف التوصيل دون المساس باعتماده. */
+    fun saveDriverProfile(name: String, phone: String) {
+        ensureFreshToken()
+        val now = System.currentTimeMillis()
+        val existing = getDocumentOrNull("water_drivers", uid)
+        if (existing == null) {
+            createDocument(
+                "water_drivers", uid,
+                mapOf(
+                    "name" to name, "phone" to phone, "email" to email,
+                    "approved" to false, "available" to true,
+                    "lat" to 0.0, "lng" to 0.0, "locationAt" to 0L,
+                    "createdAt" to now, "updatedAt" to now
+                )
+            )
+        } else {
+            patchDocument(
+                "water_drivers", uid,
+                mapOf(
+                    "name" to name, "phone" to phone,
+                    "email" to email, "updatedAt" to now
+                )
+            )
+        }
+    }
+
+    /** كل موظفي التوصيل لحساب التحكم. */
+    fun fetchDrivers(): List<com.waqas.waterstore.data.WaterDriver> {
+        ensureFreshToken()
+        return listCollection("water_drivers")
+            .map { (id, f) -> driverFromFields(id, f) }
+            .sortedBy { it.name }
+    }
+
+    /** اعتماد موظف توصيل أو إيقافه من التحكم. */
+    fun setDriverApproved(driverUid: String, approved: Boolean) {
+        ensureFreshToken()
+        patchDocument(
+            "water_drivers", driverUid,
+            mapOf("approved" to approved, "updatedAt" to System.currentTimeMillis())
+        )
+    }
+
+    /** إحداثيات موظف التوصيل الحية في ملفه. */
+    fun updateDriverLocation(lat: Double, lng: Double) {
+        ensureFreshToken()
+        val now = System.currentTimeMillis()
+        patchDocument(
+            "water_drivers", uid,
+            mapOf("lat" to lat, "lng" to lng, "locationAt" to now, "updatedAt" to now)
+        )
+    }
+
+    /** موقع المتجر/المخزن المحفوظ في مستند التفعيل، إن ضُبط. */
+    fun fetchStoreLocation(): Pair<Double, Double>? {
+        val doc = getDocumentOrNull("water_meta", "store") ?: return null
+        val lat = doc.optDouble("storeLat", 0.0)
+        val lng = doc.optDouble("storeLng", 0.0)
+        return if (lat != 0.0 || lng != 0.0) lat to lng else null
+    }
+
+    /** ضبط موقع المتجر/المخزن من التحكم لملاحة موظف التوصيل. */
+    fun saveStoreLocation(lat: Double, lng: Double) {
+        ensureFreshToken()
+        patchDocument(
+            "water_meta", "store",
+            mapOf("storeLat" to lat, "storeLng" to lng)
+        )
+    }
+
+    /** صورة إثبات استلام/تسليم (Base64 مضغوطة) في مستند مستقل. */
+    fun saveProofPhoto(orderId: String, field: String, base64: String) {
+        ensureFreshToken()
+        val now = System.currentTimeMillis()
+        val existing = getDocumentOrNull("water_order_proofs", orderId)
+        if (existing == null) {
+            createDocument(
+                "water_order_proofs", orderId,
+                mapOf(field to base64, "updatedAt" to now)
+            )
+        } else {
+            patchDocument(
+                "water_order_proofs", orderId,
+                mapOf(field to base64, "updatedAt" to now)
+            )
+        }
+    }
+
+    private fun driverFromFields(
+        id: String, f: JSONObject
+    ) = com.waqas.waterstore.data.WaterDriver(
+        uid = id,
+        name = f.optString("name"),
+        phone = f.optString("phone"),
+        email = f.optString("email"),
+        approved = f.optBoolean("approved", false),
+        available = f.optBoolean("available", true),
+        lat = f.optDouble("lat", 0.0),
+        lng = f.optDouble("lng", 0.0),
+        locationAt = f.optLong("locationAt", 0L),
+        createdAt = f.optLong("createdAt", 0L),
+        updatedAt = f.optLong("updatedAt", 0L)
+    )
+
     // ---------- تحويل الحقول ----------
 
     private fun productFields(p: WaterProduct): Map<String, Any> = mapOf(
@@ -247,7 +405,19 @@ class FirebaseClient(context: Context) {
         total = f.optDouble("total", 0.0),
         status = f.optString("status", WaterOrder.STATUS_NEW),
         createdAt = f.optLong("createdAt", 0L),
-        updatedAt = f.optLong("updatedAt", 0L)
+        updatedAt = f.optLong("updatedAt", 0L),
+        customerLat = f.optDouble("customerLat", 0.0),
+        customerLng = f.optDouble("customerLng", 0.0),
+        deliveryUid = f.optString("deliveryUid"),
+        deliveryName = f.optString("deliveryName"),
+        deliveryPhone = f.optString("deliveryPhone"),
+        deliveryLat = f.optDouble("deliveryLat", 0.0),
+        deliveryLng = f.optDouble("deliveryLng", 0.0),
+        deliveryLocationAt = f.optLong("deliveryLocationAt", 0L),
+        confirmationCode = f.optString("confirmationCode"),
+        collectedAmount = f.optDouble("collectedAmount", 0.0),
+        paymentMethod = f.optString("paymentMethod", "cash_on_delivery"),
+        eventsText = f.optString("eventsText")
     )
 
     // ---------- Firestore REST ----------

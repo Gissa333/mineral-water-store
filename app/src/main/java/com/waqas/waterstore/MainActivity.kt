@@ -2,6 +2,7 @@ package com.waqas.waterstore
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Handler
@@ -21,6 +22,7 @@ import com.waqas.waterstore.data.WaterOrder
 import com.waqas.waterstore.data.WaterProduct
 import com.waqas.waterstore.net.FirebaseClient
 import com.waqas.waterstore.net.FirebaseException
+import com.waqas.waterstore.ui.LocationHelper
 import com.waqas.waterstore.ui.Palette
 import com.waqas.waterstore.ui.addFull
 import com.waqas.waterstore.ui.addWeighted
@@ -73,6 +75,9 @@ class MainActivity : Activity() {
     private var checkoutPhone = ""
     private var checkoutAddress = ""
     private var checkoutNotes = ""
+    private var checkoutLocationText = ""
+    private var checkoutLat = 0.0
+    private var checkoutLng = 0.0
 
     private val poller = object : Runnable {
         override fun run() {
@@ -94,6 +99,9 @@ class MainActivity : Activity() {
             checkoutPhone = savedInstanceState.getString("checkoutPhone") ?: ""
             checkoutAddress = savedInstanceState.getString("checkoutAddress") ?: ""
             checkoutNotes = savedInstanceState.getString("checkoutNotes") ?: ""
+            checkoutLocationText = savedInstanceState.getString("checkoutLocationText") ?: ""
+            checkoutLat = savedInstanceState.getDouble("checkoutLat", 0.0)
+            checkoutLng = savedInstanceState.getDouble("checkoutLng", 0.0)
         }
         client = FirebaseClient(this)
         render()
@@ -103,6 +111,29 @@ class MainActivity : Activity() {
             render()
         }, 1_800L)
         handler.postDelayed(poller, 10_000L)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 21) {
+            if (LocationHelper.hasPermission(this)) captureLocation()
+            else toast("لم يُسمح بالموقع؛ يمكنك لصق رابط موقعك من الخرائط بدلًا من ذلك.")
+        }
+    }
+
+    private fun captureLocation() {
+        toast("جارٍ التقاط موقعك الحالي…")
+        LocationHelper.currentLocation(this,
+            onResult = { lat, lng ->
+                checkoutLat = lat; checkoutLng = lng
+                checkoutLocationText = "$lat, $lng"
+                toast("أُضيف موقعك الحالي إلى الطلب.")
+                render()
+            },
+            onError = { message -> toast(message) }
+        )
     }
 
     override fun onDestroy() {
@@ -123,6 +154,9 @@ class MainActivity : Activity() {
         outState.putString("checkoutPhone", checkoutPhone)
         outState.putString("checkoutAddress", checkoutAddress)
         outState.putString("checkoutNotes", checkoutNotes)
+        outState.putString("checkoutLocationText", checkoutLocationText)
+        outState.putDouble("checkoutLat", checkoutLat)
+        outState.putDouble("checkoutLng", checkoutLng)
     }
 
     /** يربط خانة إدخال بحالة ثابتة: كل حرف يُحفظ فورًا، وأي
@@ -409,6 +443,39 @@ class MainActivity : Activity() {
         content.addFull(phoneInput, 8)
         content.addFull(addressInput, 8)
         content.addFull(notesInput, 8)
+        content.addFull(space(12))
+        content.addFull(text("موقع التسليم على الخريطة", 17f, Palette.INK, bold = true))
+        content.addFull(
+            text(
+                "أضف موقعك حتى يصلك موظف التوصيل بدقة وتتابعه مباشرة.",
+                14f, Palette.MUTED
+            ), 4
+        )
+        val locationInput = bindInput(
+            input("رابط موقعك من الخرائط أو إحداثياته (اختياري)"),
+            checkoutLocationText
+        ) { checkoutLocationText = it }
+        content.addFull(locationInput, 8)
+        if (checkoutLat != 0.0 || checkoutLng != 0.0) {
+            content.addFull(
+                text(
+                    "📍 موقعك المضاف: $checkoutLat, $checkoutLng",
+                    15f, Palette.GREEN, bold = true
+                ), 6
+            )
+        }
+        val locationRow = row()
+        locationRow.addWeighted(primaryButton("📍 استخدام موقعي الحالي") {
+            if (LocationHelper.hasPermission(this)) captureLocation()
+            else LocationHelper.requestPermission(this)
+        })
+        if (checkoutLat != 0.0 || checkoutLng != 0.0) {
+            locationRow.addWeighted(softButton("حذف الموقع", Palette.RED) {
+                checkoutLat = 0.0; checkoutLng = 0.0; checkoutLocationText = ""
+                render()
+            })
+        }
+        content.addFull(locationRow, 8)
         content.addFull(primaryButton("تأكيد الطلب") {
             if (!client.isSignedIn) {
                 toast("سجّل الدخول أو أنشئ حسابًا أولًا لإتمام الطلب.")
@@ -421,6 +488,11 @@ class MainActivity : Activity() {
                 toast("أكمل الاسم ورقم الجوال والعنوان.")
                 return@primaryButton
             }
+            val parsed = WaterLogic.parseCoordinates(
+                locationInput.text.toString()
+            )
+            val lat = parsed?.first ?: checkoutLat
+            val lng = parsed?.second ?: checkoutLng
             val now = System.currentTimeMillis()
             val order = WaterOrder(
                 customerName = name, customerPhone = phone,
@@ -428,7 +500,10 @@ class MainActivity : Activity() {
                 notes = notesInput.text.toString().trim(),
                 itemsText = WaterLogic.itemsText(lines),
                 total = WaterLogic.cartTotal(lines),
-                createdAt = now, updatedAt = now
+                createdAt = now, updatedAt = now,
+                customerLat = lat, customerLng = lng,
+                confirmationCode = WaterLogic.newConfirmationCode(now),
+                eventsText = WaterLogic.appendEvent("", "أُنشئ الطلب", now)
             )
             runTask(action = {
                 client.createOrder(order)
@@ -437,6 +512,8 @@ class MainActivity : Activity() {
                 cart.clear()
                 checkoutAddress = ""
                 checkoutNotes = ""
+                checkoutLocationText = ""
+                checkoutLat = 0.0; checkoutLng = 0.0
                 tab = TAB_ORDERS
                 refresh(silent = false)
             })
@@ -484,6 +561,63 @@ class MainActivity : Activity() {
                 ), 6
             )
             card.addFull(text("العنوان: ${order.customerAddress}", 14f, Palette.MUTED), 4)
+            if (order.hasCustomerLocation) {
+                card.addFull(
+                    text(
+                        "📍 موقع التسليم: ${order.customerLat}, ${order.customerLng}",
+                        14f, Palette.BLUE
+                    ), 4
+                )
+            }
+            if (order.deliveryName.isNotBlank()) {
+                card.addFull(
+                    text(
+                        "🚚 موظف التوصيل: ${order.deliveryName} – ${order.deliveryPhone}",
+                        15f, Palette.INK, bold = true
+                    ), 6
+                )
+            }
+            if (order.hasDeliveryLocation && order.hasCustomerLocation) {
+                val km = WaterLogic.distanceKm(
+                    order.deliveryLat, order.deliveryLng,
+                    order.customerLat, order.customerLng
+                )
+                card.addFull(
+                    text(
+                        "المسافة إليك: ${WaterLogic.formatDistance(km)}" +
+                            if (order.deliveryLocationAt > 0L)
+                                " • آخر تحديث ${formatDate(order.deliveryLocationAt)}"
+                            else "",
+                        14f, Palette.BLUE
+                    ), 4
+                )
+            }
+            if (order.confirmationCode.isNotBlank() &&
+                order.status != WaterOrder.STATUS_DELIVERED &&
+                order.status != WaterOrder.STATUS_CANCELLED
+            ) {
+                card.addFull(
+                    text(
+                        "رمز تأكيد التسليم: ${order.confirmationCode} " +
+                            "(أعطه موظف التوصيل عند استلام طلبك فقط)",
+                        16f, Palette.DEEP, bold = true
+                    ), 8
+                )
+            }
+            if (order.eventsText.isNotBlank()) {
+                card.addFull(text(formatEvents(order.eventsText), 13f, Palette.MUTED), 6)
+            }
+            if (order.deliveryUid.isNotBlank() &&
+                order.status != WaterOrder.STATUS_DELIVERED &&
+                order.status != WaterOrder.STATUS_CANCELLED
+            ) {
+                card.addFull(primaryButton("🗺️ تتبع موظف التوصيل مباشرة") {
+                    startActivity(
+                        Intent(this, TrackingActivity::class.java)
+                            .putExtra(TrackingActivity.EXTRA_ORDER_ID, order.id)
+                    )
+                }, 8)
+            }
             if (order.status == WaterOrder.STATUS_NEW) {
                 card.addFull(softButton("إلغاء الطلب", Palette.RED) {
                     AlertDialog.Builder(this)
@@ -491,8 +625,15 @@ class MainActivity : Activity() {
                         .setMessage("هل تريد إلغاء هذا الطلب؟")
                         .setPositiveButton("نعم، إلغاء") { _, _ ->
                             runTask(action = {
-                                client.updateOrderStatus(
-                                    order.id, WaterOrder.STATUS_CANCELLED
+                                client.patchOrder(
+                                    order.id,
+                                    mapOf(
+                                        "status" to WaterOrder.STATUS_CANCELLED,
+                                        "eventsText" to WaterLogic.appendEvent(
+                                            order.eventsText, "ألغى العميل الطلب",
+                                            System.currentTimeMillis()
+                                        )
+                                    )
                                 )
                                 "أُلغي الطلب."
                             })
@@ -597,10 +738,21 @@ class MainActivity : Activity() {
     private fun statusColor(status: String): Int = when (status) {
         WaterOrder.STATUS_NEW -> Palette.ORANGE
         WaterOrder.STATUS_PREPARING -> Palette.BLUE
+        WaterOrder.STATUS_READY -> Palette.ORANGE
+        WaterOrder.STATUS_ASSIGNED -> Palette.BLUE
+        WaterOrder.STATUS_PICKED_UP -> Palette.SKY
         WaterOrder.STATUS_ON_THE_WAY -> Palette.SKY
+        WaterOrder.STATUS_ARRIVED -> Palette.GREEN
         WaterOrder.STATUS_DELIVERED -> Palette.GREEN
         else -> Palette.RED
     }
+
+    private fun formatEvents(eventsText: String): String =
+        eventsText.lines().filter { it.isNotBlank() }.joinToString("\n") { line ->
+            val time = line.substringBefore("|").toLongOrNull() ?: 0L
+            val label = line.substringAfter("|", line)
+            "• $label" + if (time > 0L) " – ${formatDate(time)}" else ""
+        }
 
     private fun formatDate(millis: Long): String =
         if (millis <= 0L) "" else SimpleDateFormat("d/M/yyyy – h:mm a", Locale("ar"))
