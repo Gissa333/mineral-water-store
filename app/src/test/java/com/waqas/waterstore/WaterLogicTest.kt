@@ -88,7 +88,8 @@ class WaterLogicTest {
         assertEquals(2, WaterLogic.columnsForWidth(411))
         assertEquals(3, WaterLogic.columnsForWidth(600))
         assertEquals(4, WaterLogic.columnsForWidth(700))
-        assertEquals(5, WaterLogic.columnsForWidth(1000))
+        assertEquals(4, WaterLogic.columnsForWidth(1000))
+        assertEquals(5, WaterLogic.columnsForWidth(1280))
     }
 
     @Test
