@@ -6,9 +6,12 @@ import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -59,6 +62,18 @@ class MainActivity : Activity() {
     private val cart = linkedMapOf<String, CartLine>()
     private var showSplash = true
 
+    // حالة خانات النماذج محفوظة خارج شجرة العرض حتى لا يمسحها
+    // أي تحديث دوري يعيد رسم الشاشة أثناء الكتابة.
+    private var authRegistering = false
+    private var authName = ""
+    private var authPhone = ""
+    private var authEmail = ""
+    private var authPassword = ""
+    private var checkoutName = ""
+    private var checkoutPhone = ""
+    private var checkoutAddress = ""
+    private var checkoutNotes = ""
+
     private val poller = object : Runnable {
         override fun run() {
             refresh(silent = true)
@@ -68,6 +83,18 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            tab = savedInstanceState.getInt("tab", TAB_PRODUCTS)
+            authRegistering = savedInstanceState.getBoolean("authRegistering")
+            authName = savedInstanceState.getString("authName") ?: ""
+            authPhone = savedInstanceState.getString("authPhone") ?: ""
+            authEmail = savedInstanceState.getString("authEmail") ?: ""
+            authPassword = savedInstanceState.getString("authPassword") ?: ""
+            checkoutName = savedInstanceState.getString("checkoutName") ?: ""
+            checkoutPhone = savedInstanceState.getString("checkoutPhone") ?: ""
+            checkoutAddress = savedInstanceState.getString("checkoutAddress") ?: ""
+            checkoutNotes = savedInstanceState.getString("checkoutNotes") ?: ""
+        }
         client = FirebaseClient(this)
         render()
         refresh(silent = false)
@@ -83,6 +110,37 @@ class MainActivity : Activity() {
         executor.shutdownNow()
         super.onDestroy()
     }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("tab", tab)
+        outState.putBoolean("authRegistering", authRegistering)
+        outState.putString("authName", authName)
+        outState.putString("authPhone", authPhone)
+        outState.putString("authEmail", authEmail)
+        outState.putString("authPassword", authPassword)
+        outState.putString("checkoutName", checkoutName)
+        outState.putString("checkoutPhone", checkoutPhone)
+        outState.putString("checkoutAddress", checkoutAddress)
+        outState.putString("checkoutNotes", checkoutNotes)
+    }
+
+    /** يربط خانة إدخال بحالة ثابتة: كل حرف يُحفظ فورًا، وأي
+     * إعادة رسم تستعيد النص كما هو بدل خانة فارغة. */
+    private fun bindInput(field: EditText, value: String, save: (String) -> Unit): EditText {
+        field.setText(value)
+        field.setSelection(field.text.length)
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { save(s?.toString() ?: "") }
+        })
+        return field
+    }
+
+    /** شاشات النماذج لا تُعاد رسمها عند التحديث الصامت حتى لا
+     * يضيع التركيز أو تُغلق لوحة المفاتيح أثناء الكتابة. */
+    private fun formVisible(): Boolean = tab == TAB_ACCOUNT || tab == TAB_CART
 
     // ---------- البيانات ----------
 
@@ -106,13 +164,13 @@ class MainActivity : Activity() {
                             cart[line.product.id] = CartLine(fresh, line.quantity)
                         }
                     }
-                    render()
+                    if (!silent || !formVisible()) render()
                 }
             } catch (e: FirebaseException) {
                 runOnUiThread {
                     loading = false
                     if (!silent || products.isEmpty()) loadError = e.message
-                    render()
+                    if (!silent || !formVisible()) render()
                 }
             }
         }
@@ -337,10 +395,16 @@ class MainActivity : Activity() {
         )
         content.addFull(space(12))
         content.addFull(text("بيانات التوصيل", 17f, Palette.INK, bold = true))
-        val nameInput = input("الاسم الكامل")
-        val phoneInput = input("رقم الجوال", numeric = true)
-        val addressInput = input("العنوان بالتفصيل", multiline = true)
-        val notesInput = input("ملاحظات (اختياري)", multiline = true)
+        val nameInput = bindInput(input("الاسم الكامل"), checkoutName) { checkoutName = it }
+        val phoneInput = bindInput(
+            input("رقم الجوال", numeric = true), checkoutPhone
+        ) { checkoutPhone = it }
+        val addressInput = bindInput(
+            input("العنوان بالتفصيل", multiline = true), checkoutAddress
+        ) { checkoutAddress = it }
+        val notesInput = bindInput(
+            input("ملاحظات (اختياري)", multiline = true), checkoutNotes
+        ) { checkoutNotes = it }
         content.addFull(nameInput, 8)
         content.addFull(phoneInput, 8)
         content.addFull(addressInput, 8)
@@ -371,6 +435,8 @@ class MainActivity : Activity() {
                 "تم استلام طلبك، وسنتواصل معك للتوصيل."
             }, onSuccess = {
                 cart.clear()
+                checkoutAddress = ""
+                checkoutNotes = ""
                 tab = TAB_ORDERS
                 refresh(silent = false)
             })
@@ -465,27 +531,32 @@ class MainActivity : Activity() {
             }, 10)
             return
         }
-        var registering = false
         val form = column(0)
         fun drawForm() {
             form.removeAllViews()
             form.addFull(
                 text(
-                    if (registering) "إنشاء حساب جديد" else "تسجيل الدخول",
+                    if (authRegistering) "إنشاء حساب جديد" else "تسجيل الدخول",
                     20f, Palette.DEEP, bold = true, gravity = Gravity.CENTER
                 )
             )
-            val nameInput = input("الاسم الكامل")
-            val phoneInput = input("رقم الجوال", numeric = true)
-            val emailInput = input("البريد الإلكتروني")
-            val passwordInput = input("كلمة المرور", password = true)
-            if (registering) {
+            val nameInput = bindInput(input("الاسم الكامل"), authName) { authName = it }
+            val phoneInput = bindInput(
+                input("رقم الجوال", numeric = true), authPhone
+            ) { authPhone = it }
+            val emailInput = bindInput(
+                input("البريد الإلكتروني"), authEmail
+            ) { authEmail = it }
+            val passwordInput = bindInput(
+                input("كلمة المرور", password = true), authPassword
+            ) { authPassword = it }
+            if (authRegistering) {
                 form.addFull(nameInput, 12)
                 form.addFull(phoneInput, 8)
             }
             form.addFull(emailInput, 8)
             form.addFull(passwordInput, 8)
-            form.addFull(primaryButton(if (registering) "إنشاء الحساب" else "دخول") {
+            form.addFull(primaryButton(if (authRegistering) "إنشاء الحساب" else "دخول") {
                 val email = emailInput.text.toString().trim()
                 val password = passwordInput.text.toString()
                 if (email.isBlank() || password.isBlank()) {
@@ -493,7 +564,7 @@ class MainActivity : Activity() {
                     return@primaryButton
                 }
                 runTask(action = {
-                    if (registering) {
+                    if (authRegistering) {
                         client.signUp(email, password)
                         client.saveCustomerProfile(
                             nameInput.text.toString().trim(),
@@ -505,14 +576,15 @@ class MainActivity : Activity() {
                         "مرحبًا بعودتك."
                     }
                 }, onSuccess = {
+                    authPassword = ""
                     tab = TAB_PRODUCTS
                     refresh(silent = false)
                 })
             }, 14)
             form.addFull(softButton(
-                if (registering) "لدي حساب، تسجيل الدخول" else "ليس لدي حساب، إنشاء حساب"
+                if (authRegistering) "لدي حساب، تسجيل الدخول" else "ليس لدي حساب، إنشاء حساب"
             ) {
-                registering = !registering
+                authRegistering = !authRegistering
                 drawForm()
             }, 10)
         }
