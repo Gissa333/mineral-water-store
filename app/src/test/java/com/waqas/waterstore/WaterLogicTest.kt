@@ -178,4 +178,83 @@ class WaterLogicTest {
         assertEquals(2, more.lines().size)
         assertEquals(4, WaterLogic.newConfirmationCode(123456789L).length)
     }
+
+    @Test
+    fun orderUpdateDetectionNotifiesOncePerRealChange() {
+        val base = WaterOrder(
+            id = "o1", itemsText = "كرتون 330 مل × 1 = 18 ر.س",
+            total = 18.0, status = WaterOrder.STATUS_NEW,
+            eventsText = WaterLogic.appendEvent("", "أُنشئ الطلب", 1000L)
+        )
+        val signatures = mapOf(
+            base.id to WaterLogic.orderUpdateSignature(base)
+        )
+        // لا تغيير: لا تنبيه
+        assertTrue(WaterLogic.detectOrderUpdates(signatures, listOf(base)).isEmpty())
+        // نبض إحداثيات الموقع وحده: لا تنبيه صوتي
+        val moved = base.copy(
+            deliveryLat = 24.71, deliveryLng = 46.67,
+            deliveryLocationAt = 9999L, updatedAt = 9999L
+        )
+        assertTrue(WaterLogic.detectOrderUpdates(signatures, listOf(moved)).isEmpty())
+        // تغير الحالة: تنبيه واحد بعنوان واضح
+        val preparing = base.copy(status = WaterOrder.STATUS_PREPARING)
+        val notices = WaterLogic.detectOrderUpdates(signatures, listOf(preparing))
+        assertEquals(1, notices.size)
+        assertTrue(notices[0].title.contains("قيد التجهيز"))
+        assertTrue(notices[0].body.contains("18 ر.س"))
+        // بعد حفظ البصمة الجديدة لا يتكرر التنبيه نفسه
+        val updated = mapOf(
+            base.id to WaterLogic.orderUpdateSignature(preparing)
+        )
+        assertTrue(
+            WaterLogic.detectOrderUpdates(updated, listOf(preparing)).isEmpty()
+        )
+        // طلب لم يُرصد من قبل (قديم عند أول فحص): لا تنبيه
+        assertTrue(
+            WaterLogic.detectOrderUpdates(emptyMap(), listOf(preparing)).isEmpty()
+        )
+    }
+
+    @Test
+    fun orderUpdateDetectionCoversDriverAndEvents() {
+        val assigned = WaterOrder(
+            id = "o2", total = 20.0, status = WaterOrder.STATUS_ASSIGNED,
+            deliveryUid = "d1", deliveryName = "سائق أول",
+            deliveryPhone = "0500000000",
+            eventsText = WaterLogic.appendEvent("", "أُسند الطلب", 1000L)
+        )
+        val signatures = mapOf(
+            assigned.id to WaterLogic.orderUpdateSignature(assigned)
+        )
+        // تغيير موظف التوصيل دون تغير الحالة
+        val newDriver = assigned.copy(
+            deliveryUid = "d2", deliveryName = "سائق ثانٍ"
+        )
+        val driverNotices =
+            WaterLogic.detectOrderUpdates(signatures, listOf(newDriver))
+        assertEquals(1, driverNotices.size)
+        assertTrue(driverNotices[0].title.contains("سائق ثانٍ"))
+        // حدث جديد في السجل دون تغير الحالة أو الموظف
+        val withEvent = assigned.copy(
+            eventsText = WaterLogic.appendEvent(
+                assigned.eventsText, "وصل موظف التوصيل", 2000L
+            )
+        )
+        val eventNotices =
+            WaterLogic.detectOrderUpdates(signatures, listOf(withEvent))
+        assertEquals(1, eventNotices.size)
+        assertTrue(eventNotices[0].title.contains("وصل موظف التوصيل"))
+        // التسليم والإلغاء عناوينهما واضحة
+        val delivered = assigned.copy(status = WaterOrder.STATUS_DELIVERED)
+        assertTrue(
+            WaterLogic.detectOrderUpdates(signatures, listOf(delivered))[0]
+                .title.contains("تم تسليم")
+        )
+        val cancelled = assigned.copy(status = WaterOrder.STATUS_CANCELLED)
+        assertTrue(
+            WaterLogic.detectOrderUpdates(signatures, listOf(cancelled))[0]
+                .title.contains("أُلغي")
+        )
+    }
 }

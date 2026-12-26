@@ -167,6 +167,113 @@ object WaterLogic {
     fun newConfirmationCode(seed: Long): String =
         ((seed % 9000L) + 1000L).toString()
 
+    // ---------- كشف تحديثات الطلب للتنبيه الصوتي والستارة ----------
+
+    /** تنبيه تحديث طلب واحد جاهز للعرض على الستارة. */
+    data class OrderUpdateNotice(
+        val orderId: String,
+        val title: String,
+        val body: String
+    )
+
+    private const val SIGNATURE_SEPARATOR = "\u0001"
+
+    /**
+     * بصمة ما يستحق التنبيه في الطلب: الحالة وموظف التوصيل
+     * وسجل الأحداث. إحداثيات الموقع ووقتها وupdatedAt خارج
+     * البصمة عمدًا، فنبض التتبع الحي يتجدد بصمت في الخريطة
+     * دون نغمة كل بضع ثوانٍ.
+     */
+    fun orderUpdateSignature(order: WaterOrder): String = listOf(
+        order.status,
+        order.deliveryUid,
+        order.deliveryName,
+        order.deliveryPhone,
+        order.eventsText
+    ).joinToString(SIGNATURE_SEPARATOR)
+
+    private fun lastEventLabel(eventsText: String): String =
+        eventsText.lines().lastOrNull { it.isNotBlank() }
+            ?.substringAfter("|", "")?.trim() ?: ""
+
+    private fun orderUpdateTitle(
+        previous: List<String>, order: WaterOrder
+    ): String {
+        val previousStatus = previous.getOrElse(0) { "" }
+        val previousDriverUid = previous.getOrElse(1) { "" }
+        val previousDriverName = previous.getOrElse(2) { "" }
+        val previousEvents = previous.getOrElse(4) { "" }
+        return when {
+            order.status != previousStatus -> when (order.status) {
+                WaterOrder.STATUS_PREPARING -> "💧 طلبك قيد التجهيز"
+                WaterOrder.STATUS_READY -> "💧 طلبك جاهز للتوصيل"
+                WaterOrder.STATUS_ASSIGNED ->
+                    "🚚 أُسند طلبك لموظف التوصيل"
+                WaterOrder.STATUS_PICKED_UP ->
+                    "🚚 استلم موظف التوصيل طلبك من المتجر"
+                WaterOrder.STATUS_ON_THE_WAY ->
+                    "🚚 طلبك في الطريق إليك"
+                WaterOrder.STATUS_ARRIVED ->
+                    "📍 وصل موظف التوصيل، استعد لاستلام طلبك"
+                WaterOrder.STATUS_DELIVERED -> "✅ تم تسليم طلبك"
+                WaterOrder.STATUS_CANCELLED -> "❌ أُلغي طلبك"
+                else -> "💧 تحديث على طلبك: ${statusLabel(order.status)}"
+            }
+            order.deliveryUid != previousDriverUid ||
+                order.deliveryName != previousDriverName ->
+                if (order.deliveryUid.isBlank()) "🚚 تحديث على توصيل طلبك"
+                else "🚚 موظف توصيل طلبك: ${order.deliveryName}"
+            order.eventsText != previousEvents -> {
+                val label = lastEventLabel(order.eventsText)
+                if (label.isBlank()) "💧 تحديث على طلبك"
+                else "💧 $label"
+            }
+            else -> "💧 تحديث على طلبك"
+        }
+    }
+
+    private fun orderUpdateBody(order: WaterOrder): String {
+        val parts = mutableListOf<String>()
+        val firstItem = order.itemsText.lines()
+            .firstOrNull { it.isNotBlank() }?.trim()
+        if (!firstItem.isNullOrBlank()) parts += firstItem
+        parts += "الإجمالي: ${formatPrice(order.total)}"
+        parts += "الحالة: ${statusLabel(order.status)}"
+        if (order.deliveryName.isNotBlank() &&
+            order.status != WaterOrder.STATUS_DELIVERED &&
+            order.status != WaterOrder.STATUS_CANCELLED
+        ) {
+            parts += "موظف التوصيل: ${order.deliveryName}" +
+                if (order.deliveryPhone.isNotBlank())
+                    " – ${order.deliveryPhone}" else ""
+        }
+        parts += "اضغط لعرض طلبك"
+        return parts.joinToString("\n")
+    }
+
+    /**
+     * يقارن بصمات آخر فحص بطلبات العميل الحالية ويعيد تنبيهًا
+     * واحدًا لكل طلب تغيّرت بصمته فعلًا. طلب لم يُرصد من قبل
+     * (قديم عند أول فحص، أو أنشأه العميل للتو) لا يُنبَّه عنه،
+     * وتغيّر الإحداثيات وحده لا يغيّر البصمة فلا تنبيه له.
+     * بعد التنبيه يحفظ المستدعي البصمات الجديدة، فلا يتكرر
+     * التحديث نفسه.
+     */
+    fun detectOrderUpdates(
+        previousSignatures: Map<String, String>,
+        orders: List<WaterOrder>
+    ): List<OrderUpdateNotice> = orders.mapNotNull { order ->
+        val previous = previousSignatures[order.id] ?: return@mapNotNull null
+        if (previous == orderUpdateSignature(order)) return@mapNotNull null
+        OrderUpdateNotice(
+            orderId = order.id,
+            title = orderUpdateTitle(
+                previous.split(SIGNATURE_SEPARATOR), order
+            ),
+            body = orderUpdateBody(order)
+        )
+    }
+
     // ---------- تنظيم الأصناف تلقائيًا ----------
 
     const val CATEGORY_SMALL_CARTONS = "كراتين صغيرة"

@@ -1,14 +1,18 @@
 package com.waqas.waterstore
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -19,12 +23,15 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.Switch
 import com.waqas.waterstore.data.CartLine
 import com.waqas.waterstore.data.WaterLogic
 import com.waqas.waterstore.data.WaterOrder
 import com.waqas.waterstore.data.WaterProduct
 import com.waqas.waterstore.net.FirebaseClient
 import com.waqas.waterstore.net.FirebaseException
+import com.waqas.waterstore.notify.OrderUpdateAlerts
+import com.waqas.waterstore.notify.OrderWatchService
 import com.waqas.waterstore.ui.LocationHelper
 import com.waqas.waterstore.ui.Palette
 import com.waqas.waterstore.ui.ProductImage
@@ -114,6 +121,14 @@ class MainActivity : Activity() {
             selectedCategory = savedInstanceState.getString("selectedCategory") ?: ""
         }
         client = FirebaseClient(this)
+        OrderUpdateAlerts.createChannels(this)
+        if (intent?.getBooleanExtra(
+                OrderUpdateAlerts.EXTRA_OPEN_ORDERS, false
+            ) == true
+        ) {
+            tab = TAB_ORDERS
+        }
+        maybeStartOrderWatch()
         render()
         refresh(silent = false)
         handler.postDelayed({
@@ -121,6 +136,72 @@ class MainActivity : Activity() {
             render()
         }, 1_800L)
         handler.postDelayed(poller, 5_000L)
+        // شرح إذن الإشعارات بعد شاشة البداية عند أول فتح فقط
+        handler.postDelayed({ askNotificationPermissionOnce() }, 2_200L)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent?.getBooleanExtra(
+                OrderUpdateAlerts.EXTRA_OPEN_ORDERS, false
+            ) == true
+        ) {
+            // الضغط على إشعار تحديث يفتح طلباتي مباشرة؛ خانات
+            // النماذج محفوظة الحالة فلا يضيع ما كتبه العميل.
+            showSplash = false
+            tab = TAB_ORDERS
+            render()
+            refresh(silent = true)
+        }
+    }
+
+    /** يبدأ خدمة متابعة الطلبات إن كان العميل مسجلًا والمفتاح يعمل. */
+    private fun maybeStartOrderWatch() {
+        if (client.isSignedIn && OrderWatchService.isEnabled(this)) {
+            OrderWatchService.start(this)
+        }
+    }
+
+    private fun notificationsAllowed(): Boolean =
+        OrderUpdateAlerts.notificationsAllowed(this)
+
+    private fun openNotificationSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            )
+        } catch (e: Exception) {
+            toast("افتح إعدادات الهاتف ثم التطبيقات واسمح بإشعارات متجر المياه.")
+        }
+    }
+
+    /**
+     * عند أول فتح في أندرويد 13 فأحدث: شرح عربي قصير ثم طلب
+     * إذن الإشعارات، حتى يصل العميل تنبيه صوتي وإشعار على
+     * الستارة عند أي تحديث لطلبه.
+     */
+    private fun askNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < 33 || notificationsAllowed()) return
+        val prefs = getSharedPreferences("water_store_ui", MODE_PRIVATE)
+        if (prefs.getBoolean("notification_permission_asked", false)) return
+        prefs.edit().putBoolean("notification_permission_asked", true).apply()
+        AlertDialog.Builder(this)
+            .setTitle("🔔 إشعارات تحديثات طلبك")
+            .setMessage(
+                "اسمح بالإشعارات ليصلك تنبيه صوتي وإشعار على " +
+                    "شريط الحالة عند أي تحديث لطلبك: التجهيز، " +
+                    "إسناد موظف التوصيل، خروجه إليك، وصوله، " +
+                    "والتسليم. يمكنك إيقافها لاحقًا من تبويب حسابي."
+            )
+            .setPositiveButton("السماح") { _, _ ->
+                requestPermissions(
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS), 33
+                )
+            }
+            .setNegativeButton("لاحقًا", null)
+            .show()
     }
 
     override fun onRequestPermissionsResult(
@@ -130,6 +211,18 @@ class MainActivity : Activity() {
         if (requestCode == 21) {
             if (LocationHelper.hasPermission(this)) captureLocation()
             else toast("لم يُسمح بالموقع؛ يمكنك لصق رابط موقعك من الخرائط بدلًا من ذلك.")
+        }
+        if (requestCode == 33) {
+            if (notificationsAllowed()) {
+                toast("ستصلك إشعارات تحديثات طلبك صوتيًا وعلى الستارة.")
+                maybeStartOrderWatch()
+            } else {
+                toast(
+                    "لن تظهر إشعارات الستارة؛ فعّلها من إعدادات " +
+                        "الإشعارات في تبويب حسابي متى شئت."
+                )
+            }
+            if (tab == TAB_ACCOUNT && client.isSignedIn) render()
         }
     }
 
@@ -829,9 +922,15 @@ class MainActivity : Activity() {
                 eventsText = WaterLogic.appendEvent("", "أُنشئ الطلب", now)
             )
             runTask(action = {
-                client.createOrder(order)
+                val orderId = client.createOrder(order)
+                // بصمة الطلب الجديد تُحفظ حتى لا يُنبَّه العميل عن
+                // إنشائه بنفسه، ويُرصد أول تحديث لاحق من المتجر.
+                OrderWatchService.rememberOrder(
+                    this@MainActivity, order.copy(id = orderId)
+                )
                 "تم استلام طلبك، وسنتواصل معك للتوصيل."
             }, onSuccess = {
+                maybeStartOrderWatch()
                 cart.clear()
                 checkoutAddress = ""
                 checkoutNotes = ""
@@ -853,6 +952,24 @@ class MainActivity : Activity() {
             )
             content.addFull(primaryButton("تسجيل الدخول") { tab = TAB_ACCOUNT; render() }, 12)
             return
+        }
+        if (!OrderWatchService.isEnabled(this)) {
+            content.addFull(
+                text(
+                    "إشعارات تحديثات الطلب متوقفة؛ لن يصلك تنبيه " +
+                        "صوتي أو على الستارة عند تحديث طلبك. " +
+                        "شغّلها من تبويب حسابي.",
+                    15f, Palette.RED, gravity = Gravity.CENTER
+                )
+            )
+        } else if (!notificationsAllowed()) {
+            content.addFull(
+                text(
+                    "إذن الإشعارات غير مفعّل؛ قد لا تظهر تحديثات " +
+                        "طلبك على الستارة. فعّله من تبويب حسابي.",
+                    15f, Palette.RED, gravity = Gravity.CENTER
+                )
+            )
         }
         if (orders.isEmpty()) {
             content.addFull(
@@ -966,14 +1083,23 @@ class MainActivity : Activity() {
                         .setMessage("هل تريد إلغاء هذا الطلب؟")
                         .setPositiveButton("نعم، إلغاء") { _, _ ->
                             runTask(action = {
+                                val events = WaterLogic.appendEvent(
+                                    order.eventsText, "ألغى العميل الطلب",
+                                    System.currentTimeMillis()
+                                )
                                 client.patchOrder(
                                     order.id,
                                     mapOf(
                                         "status" to WaterOrder.STATUS_CANCELLED,
-                                        "eventsText" to WaterLogic.appendEvent(
-                                            order.eventsText, "ألغى العميل الطلب",
-                                            System.currentTimeMillis()
-                                        )
+                                        "eventsText" to events
+                                    )
+                                )
+                                // إلغاء العميل بنفسه لا يستحق تنبيهًا له
+                                OrderWatchService.rememberOrder(
+                                    this@MainActivity,
+                                    order.copy(
+                                        status = WaterOrder.STATUS_CANCELLED,
+                                        eventsText = events
                                     )
                                 )
                                 "أُلغي الطلب."
@@ -1005,7 +1131,45 @@ class MainActivity : Activity() {
                 text(client.email, 16f, Palette.MUTED, gravity = Gravity.CENTER)
             )
             content.addFull(primaryButton("طلباتي") { tab = TAB_ORDERS; render() }, 16)
+            val watchSwitch = Switch(this).apply {
+                text = "إشعارات تحديثات الطلب صوتيًا وعلى الستارة"
+                textSize = 16f
+                isChecked = OrderWatchService.isEnabled(this@MainActivity)
+                setOnCheckedChangeListener { _, checked ->
+                    OrderWatchService.setEnabled(this@MainActivity, checked)
+                    toast(
+                        if (checked)
+                            "تعمل متابعة طلباتك؛ سننبّهك عند أي تحديث."
+                        else "توقفت إشعارات تحديثات الطلب."
+                    )
+                    render()
+                }
+            }
+            content.addFull(watchSwitch, 16)
+            content.addFull(
+                text(
+                    "تصلك نغمة وإشعار عند تجهيز طلبك وإسناد موظف " +
+                        "التوصيل وخروجه إليك ووصوله والتسليم أو " +
+                        "الإلغاء، حتى والتطبيق في الخلفية. إن أُغلق " +
+                        "التطبيق قسرًا من إعدادات الهاتف تتوقف " +
+                        "المتابعة حتى تفتحه من جديد.",
+                    14f, Palette.MUTED
+                ), 6
+            )
+            if (!notificationsAllowed()) {
+                content.addFull(
+                    text(
+                        "إذن الإشعارات غير مفعّل على هاتفك، فلن " +
+                            "تظهر تحديثات طلبك على الستارة.",
+                        15f, Palette.RED
+                    ), 10
+                )
+                content.addFull(primaryButton("فتح إعدادات الإشعارات") {
+                    openNotificationSettings()
+                }, 8)
+            }
             content.addFull(softButton("تسجيل الخروج", Palette.RED) {
+                OrderWatchService.onSignOut(this@MainActivity)
                 client.signOut()
                 orders = emptyList()
                 toast("تم تسجيل الخروج.")
@@ -1060,6 +1224,7 @@ class MainActivity : Activity() {
                 }, onSuccess = {
                     authPassword = ""
                     tab = TAB_PRODUCTS
+                    maybeStartOrderWatch()
                     refresh(silent = false)
                 })
             }, 14)
